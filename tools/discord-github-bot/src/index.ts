@@ -660,11 +660,16 @@ const diagnosticsRateLimiter = rateLimit({
   message: { error: "Too many diagnostics requests. Try again later." },
 });
 
-app.get("/health", (_req, res) => res.status(200).json({
-  ok: true,
-  discordReady: client.isReady(),
-  uptimeSeconds: Math.round(process.uptime()),
-}));
+app.get("/health", (_req, res) => {
+  const ready = client.isReady();
+  res.status(ready ? 200 : 503).json({
+    ok: ready,
+    discordReady: ready,
+    uptimeSeconds: Math.round(process.uptime()),
+    gatewayLatencyMs: ready ? Math.round(client.ws.ping * 10) / 10 : null,
+    guildCount: ready ? client.guilds.cache.size : 0,
+  });
+});
 
 // Detailed diagnostics are disabled unless a secret is configured.
 app.get("/diagnostics", diagnosticsRateLimiter, async (req, res) => {
@@ -763,7 +768,7 @@ app.post("/webhooks/github", express.raw({ type: "application/json", limit: "1mb
   void processPendingWebhooks();
 });
 
-const port = Number(env.PORT ?? 3000);
+const port = Number(env.PORT ?? 10065);
 app.listen(port, "0.0.0.0", () => log("info", "http.listening", { port, healthPath: "/health", webhookPath: "/webhooks/github", diagnosticsEnabled: Boolean(env.DIAGNOSTICS_TOKEN) }));
 client.on(Events.Error, (error) => log("error", "discord.client_error", { error: errorMessage(error) }));
 process.on("unhandledRejection", (reason) => log("error", "process.unhandled_rejection", { error: errorMessage(reason) }));

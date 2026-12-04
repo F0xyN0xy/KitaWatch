@@ -47,7 +47,7 @@ npm run dev
 
 The service logs structured JSON lines to stdout/stderr, including startup checks, Discord gateway connection, permission checks, webhook receipt/signature failures, comment sync failures, and GitHub API errors. Never include bot tokens or webhook secrets in logs.
 
-- `GET /health` is a minimal health endpoint.
+- `GET /health` returns HTTP 200 only while the Discord Gateway is connected (otherwise 503). Its JSON includes process uptime, gateway latency, and connected guild count; it is suitable for external HTTP monitoring.
 - `GET /diagnostics` is disabled (404) unless `DIAGNOSTICS_TOKEN` is set. When enabled, call it with `Authorization: Bearer YOUR_DIAGNOSTICS_TOKEN`. It checks SQLite writes, Discord connection/forum permissions, and GitHub repository access. The endpoint does not return credentials; keep the diagnostics token private.
 - In WispByte, inspect the service console/logs first. If startup fails, check missing environment variables, Node.js version, native dependency installation for `better-sqlite3`, and the configured persistent database path.
 
