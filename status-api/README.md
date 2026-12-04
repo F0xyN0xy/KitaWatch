@@ -25,6 +25,11 @@ Optional:
 
 - `UPTIMEROBOT_API_BASE` defaults to `https://api.uptimerobot.com/v3`.
 - `STATUS_CACHE_TTL_MS` defaults to 30 seconds.
+- `REKODA_HEALTH_URL` defaults to `https://rekoda.wispbyte.app/health`.
+- `KITAWATCH_BOT_HEALTH_URL` defaults to `https://kitawatch.wispbyte.app/health`.
+- `RUNE_HEALTH_URL` defaults to `https://runebot.wispbyte.app/health`.
+
+The three bot health endpoints are queried by `GET /api/status` to attach live Discord gateway latency and readiness to their matching UptimeRobot services. Matching uses the monitor URL, so each bot must also have an HTTP(s) monitor configured in UptimeRobot. These gateway metrics are live-only and are not included in the 30-day history. A bot health endpoint may return HTTP 503 while Discord is disconnected; its JSON readiness field is still used to display that state.
 
 Never put these secrets in the status-page frontend, GitHub source files, or a public issue. The service-role key must remain server-side.
 

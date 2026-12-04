@@ -8,6 +8,11 @@ const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const UPTIMEROBOT_API_KEY = process.env.UPTIMEROBOT_API_KEY || '';
 const STATUS_COLLECTOR_TOKEN = process.env.STATUS_COLLECTOR_TOKEN || '';
 const STATUS_CACHE_TTL_MS = Number(process.env.STATUS_CACHE_TTL_MS || 30_000);
+const BOT_HEALTH_ENDPOINTS = [
+  { key: 'rekoda', url: process.env.REKODA_HEALTH_URL || 'https://rekoda.wispbyte.app/health' },
+  { key: 'kitawatch', url: process.env.KITAWATCH_BOT_HEALTH_URL || 'https://kitawatch.wispbyte.app/health' },
+  { key: 'rune', url: process.env.RUNE_HEALTH_URL || 'https://runebot.wispbyte.app/health' },
+];
 const CACHE_HEADERS = { 'Cache-Control': 'public, max-age=15, stale-while-revalidate=30' };
 
 let cachedPayload = null;
@@ -184,6 +189,62 @@ async function collectSnapshot() {
   return collectionInFlight;
 }
 
+async function fetchBotGatewayMetric(endpoint) {
+  try {
+    const response = await fetch(endpoint.url, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(5_000),
+    });
+    // Bot health endpoints intentionally return HTTP 503 while Discord is not ready.
+    // Still read their JSON body so the public status page can show "Not connected".
+    const payload = await response.json();
+    const latency = numberOrNull(payload?.gatewayLatencyMs);
+    return {
+      key: endpoint.key,
+      gatewayLatencyMs: response.ok && latency !== null && latency >= 0 ? latency : null,
+      gatewayReady: typeof payload?.discordReady === 'boolean' ? payload.discordReady : null,
+    };
+  } catch (error) {
+    console.warn('Bot gateway metric unavailable for ' + endpoint.key + ':', error.message);
+    return { key: endpoint.key, gatewayLatencyMs: null, gatewayReady: null };
+  }
+}
+
+function attachBotGatewayMetrics(payload, metrics) {
+  const services = Array.isArray(payload.services) ? payload.services : [];
+  const current = { ...(payload.current || {}) };
+  const metricByHost = new Map();
+
+  for (const metric of metrics) {
+    const endpoint = BOT_HEALTH_ENDPOINTS.find((item) => item.key === metric.key);
+    if (!endpoint) continue;
+    try {
+      metricByHost.set(new URL(endpoint.url).hostname.toLowerCase(), metric);
+    } catch {
+      // Invalid endpoint configuration is ignored; the rest of the status page remains available.
+    }
+  }
+
+  for (const service of services) {
+    let hostname = '';
+    try {
+      hostname = new URL(service.description).hostname.toLowerCase();
+    } catch {
+      continue;
+    }
+
+    const metric = metricByHost.get(hostname);
+    if (!metric) continue;
+    current[service.id] = {
+      ...(current[service.id] || {}),
+      gatewayLatencyMs: metric.gatewayLatencyMs,
+      gatewayReady: metric.gatewayReady,
+    };
+  }
+
+  return { ...payload, current };
+}
+
 async function loadLegacyStatus() {
   const monitors = await loadMonitors();
   const services = monitors.map((monitor) => ({
@@ -219,9 +280,12 @@ async function getStatus() {
     const statusRequest = SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
       ? supabaseRpc('get_status_page_data', {})
       : loadLegacyStatus();
-    refreshInFlight = statusRequest
-      .then((payload) => {
-        cachedPayload = unwrapStatusPayload(payload);
+    refreshInFlight = Promise.all([
+      statusRequest,
+      Promise.all(BOT_HEALTH_ENDPOINTS.map(fetchBotGatewayMetric)),
+    ])
+      .then(([payload, metrics]) => {
+        cachedPayload = attachBotGatewayMetrics(unwrapStatusPayload(payload), metrics);
         cachedAt = Date.now();
         return cachedPayload;
       })
