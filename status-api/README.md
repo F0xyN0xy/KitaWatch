@@ -28,8 +28,9 @@ Optional:
 - `REKODA_HEALTH_URL` defaults to `https://rekoda.wispbyte.app/health`.
 - `KITAWATCH_BOT_HEALTH_URL` defaults to `https://kitawatch.wispbyte.app/health`.
 - `RUNE_HEALTH_URL` defaults to `https://runebot.wispbyte.app/health`.
+- `REKODA_MONITOR_ID`, `KITAWATCH_BOT_MONITOR_ID`, and `RUNE_MONITOR_ID` identify the corresponding UptimeRobot monitors.
 
-The three bot health endpoints are queried by `GET /api/status` to attach live Discord gateway latency and readiness to their matching UptimeRobot services. Matching uses the monitor URL, so each bot must also have an HTTP(s) monitor configured in UptimeRobot. These gateway metrics are live-only and are not included in the 30-day history. A bot health endpoint may return HTTP 503 while Discord is disconnected; its JSON readiness field is still used to display that state.
+The three bot health endpoints are queried by `GET /api/status` to attach live Discord gateway latency and readiness to their matching UptimeRobot services. **Set each monitor-ID variable on the Render status API service** to the ID of the corresponding HTTP monitor in UptimeRobot. Matching uses these private IDs rather than public service descriptions, so it continues to work while monitor URLs are redacted. If an ID is unset or duplicated, that bot's gateway fields are omitted. These metrics are live-only and are not included in the 30-day history. A bot health endpoint may return HTTP 503 while Discord is disconnected; its JSON readiness field is still used to display that state.
 
 Never put these secrets in the status-page frontend, GitHub source files, or a public issue. The service-role key must remain server-side.
 

@@ -32,5 +32,8 @@ jobs:
       - name: Check status API syntax
         run: npm run check --prefix status-api
 
+      - name: Run status API unit tests
+        run: npm test --prefix status-api
+
       - name: Check status page syntax
         run: node --check status-page/app.js

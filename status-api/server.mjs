@@ -1,5 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
+import { attachBotGatewayMetrics, sanitizePublicStatusPayload } from './public-status.mjs';
 
 const PORT = Number(process.env.PORT || 3000);
 const API_BASE = (process.env.UPTIMEROBOT_API_BASE || 'https://api.uptimerobot.com/v3').replace(/[/]+$/, '');
@@ -13,6 +14,11 @@ const BOT_HEALTH_ENDPOINTS = [
   { key: 'kitawatch', url: process.env.KITAWATCH_BOT_HEALTH_URL || 'https://kitawatch.wispbyte.app/health' },
   { key: 'rune', url: process.env.RUNE_HEALTH_URL || 'https://runebot.wispbyte.app/health' },
 ];
+const BOT_MONITOR_IDS = {
+  rekoda: process.env.REKODA_MONITOR_ID?.trim() || '',
+  kitawatch: process.env.KITAWATCH_BOT_MONITOR_ID?.trim() || '',
+  rune: process.env.RUNE_MONITOR_ID?.trim() || '',
+};
 const CACHE_HEADERS = { 'Cache-Control': 'public, max-age=15, stale-while-revalidate=30' };
 
 let cachedPayload = null;
@@ -32,8 +38,7 @@ function sendJson(response, statusCode, payload, extraHeaders = {}) {
 }
 
 function unwrapStatusPayload(payload) {
-  if (payload && typeof payload === 'object' && !Array.isArray(payload)) return payload;
-  throw new Error('Supabase returned an invalid status payload');
+  return sanitizePublicStatusPayload(payload);
 }
 
 function normalizeStatus(value) {
@@ -150,8 +155,8 @@ async function loadMonitors() {
 
     return {
       id: String(id),
-      name: String(monitor.friendlyName ?? monitor.name ?? monitor.url ?? 'Unnamed monitor'),
-      description: String(monitor.url ?? monitor.description ?? ''),
+      name: String(monitor.friendlyName ?? monitor.name ?? 'Monitored service'),
+      description: 'Availability and response-time monitoring.',
       status: normalizeStatus(monitor.status ?? monitor.state),
       latencyMs: numberOrNull(monitor.responseTime, monitor.averageResponseTime, monitor.response_time),
     };
@@ -210,41 +215,6 @@ async function fetchBotGatewayMetric(endpoint) {
   }
 }
 
-function attachBotGatewayMetrics(payload, metrics) {
-  const services = Array.isArray(payload.services) ? payload.services : [];
-  const current = { ...(payload.current || {}) };
-  const metricByHost = new Map();
-
-  for (const metric of metrics) {
-    const endpoint = BOT_HEALTH_ENDPOINTS.find((item) => item.key === metric.key);
-    if (!endpoint) continue;
-    try {
-      metricByHost.set(new URL(endpoint.url).hostname.toLowerCase(), metric);
-    } catch {
-      // Invalid endpoint configuration is ignored; the rest of the status page remains available.
-    }
-  }
-
-  for (const service of services) {
-    let hostname = '';
-    try {
-      hostname = new URL(service.description).hostname.toLowerCase();
-    } catch {
-      continue;
-    }
-
-    const metric = metricByHost.get(hostname);
-    if (!metric) continue;
-    current[service.id] = {
-      ...(current[service.id] || {}),
-      gatewayLatencyMs: metric.gatewayLatencyMs,
-      gatewayReady: metric.gatewayReady,
-    };
-  }
-
-  return { ...payload, current };
-}
-
 async function loadLegacyStatus() {
   const monitors = await loadMonitors();
   const services = monitors.map((monitor) => ({
@@ -280,12 +250,13 @@ async function getStatus() {
     const statusRequest = SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
       ? supabaseRpc('get_status_page_data', {})
       : loadLegacyStatus();
+    const configuredBotEndpoints = BOT_HEALTH_ENDPOINTS.filter(({ key }) => BOT_MONITOR_IDS[key]);
     refreshInFlight = Promise.all([
       statusRequest,
-      Promise.all(BOT_HEALTH_ENDPOINTS.map(fetchBotGatewayMetric)),
+      Promise.all(configuredBotEndpoints.map(fetchBotGatewayMetric)),
     ])
       .then(([payload, metrics]) => {
-        cachedPayload = attachBotGatewayMetrics(unwrapStatusPayload(payload), metrics);
+        cachedPayload = attachBotGatewayMetrics(unwrapStatusPayload(payload), metrics, BOT_MONITOR_IDS);
         cachedAt = Date.now();
         return cachedPayload;
       })
