@@ -14,9 +14,9 @@ const h = (o: Record<string, string>) => ({
 });
 
 test('1. provider-declared embed is an embed; never inferred from the URL', () => {
-  assert.equal(classifySourceKind('embed', 'https://hentaiocean.com/embed/overflow-1'), 'embed');
+  assert.equal(classifySourceKind('embed', 'https://player.example/embed/overflow-1'), 'embed');
   // same URL with no declaration is NOT an embed
-  assert.equal(classifySourceKind(undefined, 'https://hentaiocean.com/embed/overflow-1'), 'unknown');
+  assert.equal(classifySourceKind(undefined, 'https://player.example/embed/overflow-1'), 'unknown');
   // an "embed" that is really a media file is reported as the media it is
   assert.equal(classifySourceKind('embed', 'https://cdn.example/v/a.m3u8'), 'hls');
   assert.equal(classifySourceKind('embed', 'not a url'), 'unknown');
@@ -33,8 +33,8 @@ test('3. direct MP4', () => {
 });
 
 test('4. webpage supplied as mp4 is not trusted as a file', () => {
-  assert.equal(classifySourceKind('mp4', 'https://hstream.moe/watch/overflow-1.html'), 'unknown');
-  assert.equal(classifySourceKind(undefined, 'https://hstream.moe/hentai/overflow-1'), 'unknown');
+  assert.equal(classifySourceKind('mp4', 'https://player.example/watch/overflow-1.html'), 'unknown');
+  assert.equal(classifySourceKind(undefined, 'https://player.example/watch/overflow-1'), 'unknown');
   // declared type contradicted by the path wins
   assert.equal(classifySourceKind('mp4', 'https://cdn.example/v/index.m3u8'), 'hls');
 });
@@ -64,7 +64,7 @@ test('6/7. switching kinds dispatches to the right player component', () => {
   // from this decision, and Watch keys the player on the source identity, so
   // iframe -> hls -> mp4 each unmounts the previous player.
   const seq = [
-    classifySourceKind('embed', 'https://hentaiocean.com/embed/x'),
+    classifySourceKind('embed', 'https://player.example/embed/x'),
     classifySourceKind('hls', 'https://cdn.example/a.m3u8'),
     classifySourceKind('mp4', 'https://cdn.example/a.mp4'),
   ];

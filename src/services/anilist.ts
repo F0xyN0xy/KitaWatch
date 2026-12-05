@@ -111,7 +111,7 @@ query ($name: String!) {
   User(name: $name) {
     favourites {
       anime(perPage: 50) {
-        nodes { id title { english romaji } coverImage { large } meanScore format }
+        nodes { id title { english romaji } coverImage { large } meanScore format isAdult }
       }
     }
   }
@@ -127,6 +127,7 @@ query ($id: Int) {
           title { english romaji }
           coverImage { large }
           format
+          isAdult
         }
       }
     }
@@ -146,6 +147,7 @@ query ($id: Int) {
           coverImage { large }
           format
           status
+          isAdult
         }
       }
     }
@@ -165,6 +167,7 @@ query ($q: String) {
       title { english romaji }
       coverImage { large }
       format
+      isAdult
     }
   }
 }`;
@@ -199,6 +202,7 @@ export const anilist = {
     const data = await gql<{ Media: RawMedia | null }>(INFO_QUERY, { id: Number(id) });
     const m = data.Media;
     if (!m?.id) throw new AniListError(`No AniList entry for id ${id}`);
+    if (m.isAdult === true) throw new AniListError('This title is not available in KitaWatch.');
 
     return {
       id: m.id,
@@ -219,7 +223,7 @@ export const anilist = {
       season: m.season ?? undefined,
       year: m.seasonYear ?? undefined,
       totalEpisodes: m.episodes ?? undefined,
-      isAdult: m.isAdult === true,
+      isAdult: Boolean(m.isAdult),
       // Next unaired episode (1-based) + unix timestamp. Drives the watch
       // page's episode strip: episodes >= nextAiringEpisode.episode haven't
       // aired yet and must not be clickable — clicking them used to send
@@ -243,6 +247,7 @@ export const anilist = {
               title?: { english?: string; romaji?: string };
               coverImage?: { large?: string };
               format?: string;
+              isAdult?: boolean;
             } | null;
           }[];
         };
@@ -250,7 +255,7 @@ export const anilist = {
     }>(RECOMMENDATIONS_QUERY, { id: Number(id) });
     return (data.Media?.recommendations?.nodes ?? [])
       .map((n) => n.mediaRecommendation)
-      .filter((m): m is NonNullable<typeof m> & { id: number } => !!m && typeof m.id === 'number')
+      .filter((m): m is NonNullable<typeof m> & { id: number } => !!m && typeof m.id === 'number' && m.isAdult !== true)
       .map((m) => ({
         id: m.id,
         title: m.title?.english ?? m.title?.romaji ?? 'Unknown title',
@@ -274,6 +279,7 @@ export const anilist = {
               coverImage?: { large?: string };
               format?: string;
               status?: string;
+              isAdult?: boolean;
             } | null;
           }[];
         };
@@ -287,6 +293,7 @@ export const anilist = {
         (e) =>
           e.node &&
           e.node.type === 'ANIME' &&
+          e.node.isAdult !== true &&
           typeof e.node.id === 'number' &&
           e.node.id !== selfId,
       )
@@ -311,10 +318,11 @@ export const anilist = {
           title?: { english?: string; romaji?: string };
           coverImage?: { large?: string };
           format?: string;
+          isAdult?: boolean;
         }[];
       };
     }>(SEARCH_QUERY, { q });
-    return data.Page.results.map((m) => ({
+    return data.Page.results.filter((m) => m.isAdult !== true).map((m) => ({
       id: m.id,
       title: m.title?.english ?? m.title?.romaji ?? 'Unknown title',
       cover: m.coverImage?.large,
@@ -342,6 +350,7 @@ export const anilist = {
               coverImage?: { large?: string };
               meanScore?: number | null;
               format?: string;
+              isAdult?: boolean;
             }[];
           };
         };
@@ -350,7 +359,7 @@ export const anilist = {
 
     const nodes = data.User?.favourites?.anime?.nodes ?? [];
     return nodes
-      .filter((n): n is typeof n & { id: number } => typeof n.id === 'number')
+      .filter((n): n is typeof n & { id: number } => typeof n.id === 'number' && n.isAdult !== true)
       .map((n) => ({
         id: n.id,
         title: n.title?.english ?? n.title?.romaji ?? 'Unknown title',

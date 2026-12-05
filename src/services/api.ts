@@ -146,34 +146,12 @@ export function normalizeAnime(raw: unknown): AnimeSummary {
     season: str(r.season),
     year: num(r.year) ?? num(r.seasonYear),
     status: str(r.status),
-    isAdult:
-      r.isAdult === true ||
-      (Array.isArray(r.genres) &&
-        r.genres.some(
-          (g) => typeof g === 'string' && g.toLowerCase() === 'hentai',
-        )),
+    isAdult: r.isAdult === true,
   };
 }
 
-// ── Adult content ────────────────────────────────────────────
-// Hentai is filtered out of discovery by default. Two explicit signals
-// override the filter:
-//   1. the "Show adult content" toggle in Settings
-//   2. the user asking for hentai directly — typing "hentai" in the
-//      search box, or picking the Hentai genre filter in Browse
-// Direct ID access (details, watch, own favorites) is never filtered.
-
-const ADULT_INTENT_RE = /hentai|adult(?:\s+content)?|18\+/i;
-
-/** Detect explicit adult-search intent so Browse can show the maintenance notice. */
-export function isAdultSearchIntent(value?: string): boolean {
-  return !!value && ADULT_INTENT_RE.test(value);
-}
-
-export function adultContentAllowed(_explicit?: string): boolean {
-  // Adult content providers are permanently under maintenance until a future update.
-  return false;
-}
+// Discovery and direct-ID filtering follow AniList's explicit isAdult flag.
+// Keep the flag in normalized metadata so playback and detail routes can reject it.
 
 /** v3 returns { results, hasNextPage, ... }; tolerate bare arrays (older forks). */
 async function paged<T>(path: string, params?: Record<string, string | number | boolean | undefined>): Promise<Paged<T>> {
@@ -187,19 +165,9 @@ async function paged<T>(path: string, params?: Record<string, string | number | 
 async function pagedAnime(
   path: string,
   params?: Record<string, string | number | boolean | undefined>,
-  /** The user's own words (search text) or chosen genre — "hentai" unblocks. */
-  explicit?: string,
 ): Promise<Paged<AnimeSummary>> {
   const p = await paged<unknown>(path, params);
-  const results = p.results.map(normalizeAnime);
-  const allowAdult = adultContentAllowed(explicit);
-  // NOTE: client-side filtering can thin out a page (fewer than perPage
-  // items, occasionally an empty "Load more" page at the tail). Accepted
-  // for now — the Kuhi API has no server-side exclude-genre parameter.
-  return {
-    ...p,
-    results: allowAdult ? results : results.filter((a) => !a.isAdult),
-  };
+  return { ...p, results: p.results.map(normalizeAnime).filter((anime) => !anime.isAdult) };
 }
 
 // ── Episodes adapter ─────────────────────────────────────────
@@ -456,22 +424,21 @@ async function loadEpisodes(id: number, episode: number): Promise<EpisodeSummary
 export const api = {
   // Search & discovery
   search: (query: string, page = 1, perPage = 24) =>
-    pagedAnime('/anime/search', { query, page, per_page: perPage }, query),
+    pagedAnime('/anime/search', { query, page, per_page: perPage }),
   suggestions: async (query: string) => {
     const raw = await request<unknown[] | { results?: unknown[] }>(
       '/anime/suggestions',
       { query },
     );
     const list = Array.isArray(raw) ? raw : (raw.results ?? []);
-    const allowAdult = adultContentAllowed(query);
     return list
       .map(normalizeAnime)
-      .filter((s) => s.id !== 0)
-      .filter((s) => allowAdult || !s.isAdult);
+      .filter((s) => s.id !== 0 && !s.isAdult);
   },
   genres: async () => {
     const raw = await request<string[] | { genres?: string[] }>('/anime/genres');
-    return Array.isArray(raw) ? raw : (raw.genres ?? []);
+    const genres = Array.isArray(raw) ? raw : (raw.genres ?? []);
+    return genres.filter((genre) => genre.toLowerCase() !== 'hentai');
   },
 
   // Collections
@@ -482,13 +449,12 @@ export const api = {
     if (!Array.isArray(list) || list.length === 0) {
       console.warn('[kitawatch] spotlight: empty or unexpected shape', raw);
     }
-    const allowAdult = adultContentAllowed();
     return (Array.isArray(list) ? list : [])
       .map((s) => ({
         ...normalizeAnime(s),
         description: str((s as Raw).description),
       }))
-      .filter((s) => allowAdult || !s.isAdult);
+      .filter((s) => !s.isAdult);
   },
   trending: (page = 1, perPage = 24) =>
     pagedAnime('/anime/trending', { page, per_page: perPage }),
@@ -520,15 +486,15 @@ export const api = {
         page: opts.page ?? 1,
         per_page: opts.perPage ?? 24,
       },
-      // Picking the Hentai genre IS the explicit search — let it through.
-      opts.genre,
     ),
 
   // Details
   info: async (id: number | string): Promise<AnimeInfo> => {
     const raw = await request<Raw>(`/anime/info/${id}`);
+    const anime = normalizeAnime(raw);
+    if (anime.isAdult) throw new Error('This title is not available in KitaWatch.');
     return {
-      ...normalizeAnime(raw),
+      ...anime,
       synopsis: str(raw.synopsis) ?? str(raw.description),
       releaseDate: str(raw.releaseDate) ?? str(raw.startDate),
       studios: strArray(raw.studios),

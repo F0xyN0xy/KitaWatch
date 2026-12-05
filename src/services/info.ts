@@ -14,7 +14,7 @@ import type { AnimeInfo } from '@/types';
  * Concurrent callers for the same id share a single in-flight request.
  */
 
-const STORAGE_KEY = 'kitawatch-anime-info-cache-v1';
+const STORAGE_KEY = 'kitawatch-anime-info-cache-v2';
 const MAX_PERSISTED_ENTRIES = 100;
 
 interface PersistedEntry {
@@ -38,6 +38,7 @@ function readPersistedCache(id: string): AnimeInfo | undefined {
       !entry.data ||
       Number(entry.data.id) !== Number(id) ||
       typeof entry.data.title !== 'string' ||
+      entry.data.isAdult === true ||
       !entry.data.title.trim()
     ) {
       return undefined;
@@ -49,6 +50,7 @@ function readPersistedCache(id: string): AnimeInfo | undefined {
 }
 
 function writePersistedCache(id: string, data: AnimeInfo): void {
+  if (data.isAdult === true) return;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     const entries = raw ? (JSON.parse(raw) as Record<string, PersistedEntry>) : {};
@@ -84,7 +86,8 @@ function refreshQuietly(id: string): void {
 
 export function fetchAnimeInfo(id: string): Promise<AnimeInfo> {
   const memoryHit = cache.get(id);
-  if (memoryHit) {
+  if (memoryHit?.isAdult === true) cache.delete(id);
+  if (memoryHit && memoryHit.isAdult !== true) {
     refreshQuietly(id);
     return Promise.resolve(memoryHit);
   }
@@ -113,5 +116,6 @@ export function fetchAnimeInfo(id: string): Promise<AnimeInfo> {
 
 /** Synchronous cache peek — for places that want to render before fetching. */
 export function peekAnimeInfo(id: string): AnimeInfo | undefined {
-  return cache.get(id) ?? readPersistedCache(id);
+  const cached = cache.get(id) ?? readPersistedCache(id);
+  return cached?.isAdult === true ? undefined : cached;
 }

@@ -39,8 +39,8 @@ jobs:
       - name: Install frontend deps
         run: npm install
 
-      - name: Fetch Kuhi API (vendored fork)
-        run: npm run setup:api
+      - name: Prepare playback proxy build environment
+        run: npm run setup:proxy
 
       - name: Write build environment
         shell: bash
@@ -70,13 +70,8 @@ jobs:
 
           echo "Frontend build configuration generated successfully."
 
-      - name: Install Anivexa deps
-        run: npm install --prefix api/anivexa
-
-      - name: Build sidecars
+      - name: Build playback proxy
         run: npm run build:sidecars
-        env:
-          SKIP_ANIVEXA: ${{ matrix.platform == 'ubuntu-latest' && '1' || '0' }}
 
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@v0
