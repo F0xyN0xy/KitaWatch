@@ -46,8 +46,8 @@ function isLoopbackUrl(url: unknown): url is string {
 /**
  * The playback proxy is a bundled local sidecar. Ignore remote build-time
  * proxy URLs so a stale environment value cannot redirect local proxy calls.
- * Anivexa is hosted separately and is intentionally not covered by this
- * loopback-only validation.
+ * Provider discovery, including Anivexa, is routed through the public
+ * KitaWatch API and is not configured in this client-side store.
  */
 function localProxyDefault(env: unknown, fallback: string): string {
   return isLoopbackUrl(env) ? (env as string) : fallback;
@@ -78,8 +78,6 @@ interface SettingsState {
   enableConsumetFallback: boolean;
   /** Local proxy sidecar (CORS + referer + m3u8 rewrite). */
   proxyBaseUrl: string;
-  /** Hosted Anivexa service used for provider playback. */
-  anivexaBaseUrl: string;
   enableAnivexa: boolean;
   /** #4: remember fullscreen state and restore it on the next playback. */
   rememberFullscreen: boolean;
@@ -125,7 +123,6 @@ interface SettingsState {
   setConsumetBaseUrl: (url: string) => void;
   setEnableConsumetFallback: (v: boolean) => void;
   setProxyBaseUrl: (url: string) => void;
-  setAnivexaBaseUrl: (url: string) => void;
   setEnableAnivexa: (v: boolean) => void;
   setRememberFullscreen: (v: boolean) => void;
   setLastFullscreen: (v: boolean) => void;
@@ -158,7 +155,6 @@ export const useSettingsStore = create<SettingsState>()(
       consumetBaseUrl: import.meta.env.VITE_CONSUMET_BASE_URL ?? 'http://localhost:3000',
       enableConsumetFallback: false,
       proxyBaseUrl: localProxyDefault(import.meta.env.VITE_PROXY_BASE_URL, 'http://localhost:8001'),
-      anivexaBaseUrl: (import.meta.env.VITE_ANIVEXA_BASE_URL as string | undefined)?.trim().replace(/\/+$/, '') || 'https://kitawatch-anivexa-yya5k.faable.link',
       enableAnivexa: true,
       rememberFullscreen: true,
       lastFullscreen: false,
@@ -193,7 +189,6 @@ export const useSettingsStore = create<SettingsState>()(
       setEnableConsumetFallback: (enableConsumetFallback) =>
         set({ enableConsumetFallback }),
       setProxyBaseUrl: (proxyBaseUrl) => set({ proxyBaseUrl }),
-      setAnivexaBaseUrl: (anivexaBaseUrl) => set({ anivexaBaseUrl }),
       setEnableAnivexa: (enableAnivexa) => set({ enableAnivexa }),
       setRememberFullscreen: (rememberFullscreen) => set({ rememberFullscreen }),
       setLastFullscreen: (lastFullscreen) => set({ lastFullscreen }),
@@ -206,7 +201,7 @@ export const useSettingsStore = create<SettingsState>()(
     }),
     {
       name: 'kitawatch-settings',
-      version: 14,
+      version: 15,
       migrate: (persisted, version) => {
         const s = { ...((persisted as Partial<SettingsState>) ?? {}) };
         if (version < 2) {
@@ -264,9 +259,8 @@ export const useSettingsStore = create<SettingsState>()(
         if (version < 13) {
           s.themeStyle = s.themeStyle ?? 'plum';
         }
-        if (version < 14) {
-          // Anivexa now runs as a separately hosted service instead of a bundled sidecar.
-          s.anivexaBaseUrl = 'https://kitawatch-anivexa-yya5k.faable.link';
+        if (version < 15) {
+          delete (s as Partial<SettingsState> & { anivexaBaseUrl?: string }).anivexaBaseUrl;
         }
         return s as SettingsState;
       },

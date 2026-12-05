@@ -65,6 +65,10 @@ export interface StreamSource {
    */
   type: 'hls' | 'mp4' | 'dash' | 'embed' | 'unknown';
   url: string;
+  /** Signed URL on the hosted KitaWatch API; preferred over the upstream URL. */
+  gatewayUrl?: string;
+  /** Why a gateway URL was not issued (e.g. unavailable or unsupported_embed). */
+  gatewayStatus?: string;
   referer?: string;
   /** Adapter that produced this stream (e.g. reanime, animegg, 2dhive). */
   provider?: string;
@@ -85,6 +89,9 @@ export interface StreamSource {
 
 export interface SubtitleTrack {
   url: string;
+  /** Signed subtitle relay URL on the hosted KitaWatch API. */
+  gatewayUrl?: string;
+  gatewayStatus?: string;
   lang: string;
 }
 

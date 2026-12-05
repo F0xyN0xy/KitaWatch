@@ -1,5 +1,5 @@
 import { useSettingsStore } from '@/stores/settingsStore';
-import { anivexa } from '@/services/anivexa';
+import { mapAnime } from '@/services/anivexa';
 import type {
   AnimeInfo,
   AnimeSummary,
@@ -14,14 +14,22 @@ import type {
   SubtitleTrack,
 } from '@/types';
 
-/** Hosted KitaWatch API. Override at build time for local development. */
-const API_BASE_URL = (
+/** Production clients always use the public API domain; only Vite dev builds may override it. */
+const configuredApiBase = (
   import.meta.env.VITE_API_BASE_URL as string | undefined
-)?.trim().replace(/\/+$/, '') || 'https://api.kitawatch.free.nf';
+)?.trim().replace(/\/+$/, '');
+const API_BASE_URL = import.meta.env.DEV && configuredApiBase
+  ? configuredApiBase
+  : 'https://api.kitawatch.free.nf';
 
 const DEFAULT_TIMEOUT_MS = 12_000;
 // Leave headroom for the central API's bounded 45-second provider aggregation.
 const WATCH_TIMEOUT_MS = 55_000;
+
+/** Resolve API-relative playback gateway paths against the public API origin. */
+export function resolveApiUrl(path: string): string {
+  return new URL(path, API_BASE_URL).toString();
+}
 
 interface UnifiedWatchResponse {
   anilistId: number;
@@ -383,7 +391,7 @@ async function fetchExternalEpisodeTitles(
   anilistId: number,
   episode: number,
 ): Promise<EpisodeSummary[]> {
-  const mapping = await anivexa.mapAnime(anilistId);
+  const mapping = await mapAnime(anilistId, API_BASE_URL);
   const malId = mapping.mappings?.malId;
   if (!malId || !Number.isSafeInteger(malId) || malId <= 0) return [];
   // Jikan paginates episode lists at 100 entries per page. Fetch only the

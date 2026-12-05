@@ -1,7 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 
 const API_BASE = (process.env.KITAWATCH_API_URL || 'https://api.kitawatch.free.nf').replace(/\/+$/, '');
-const ANIVEXA_BASE = (process.env.ANIVEXA_BASE_URL || 'https://kitawatch-anivexa-yya5k.faable.link').replace(/\/+$/, '');
 const TIMEOUT_MS = 12_000;
 const DATA_PATH = new URL('../data/status.json', import.meta.url);
 
@@ -35,13 +34,10 @@ const apiHealth = await check(API_BASE + '/health', (body) => body?.status === '
 // using them here caused false outages when provider extraction exceeded 12 seconds.
 const kuhi = await check(API_BASE + '/providers/unified/status', (body) =>
   body?.adapters?.kuhi?.registered === true && body?.adapters?.kuhi?.configured === true);
-// The hosted root route is the Anivexa process's lightweight liveness response.
-// Do not couple this check to its informational JSON field names: those can change
-// independently of whether the API process is healthy. A non-error JSON object
-// plus HTTP 200 is enough for this process-level check; provider extraction is
-// intentionally not tested by the status page.
-const anivexa = await check(ANIVEXA_BASE + '/', (body) =>
-  body !== null && typeof body === 'object' && !Array.isArray(body) && !('error' in body));
+// Check Anivexa server-to-server through the public KitaWatch API.
+// The browser/status runner never needs the private Anivexa deployment URL.
+const anivexa = await check(API_BASE + '/providers/watch/anivexa-health', (body) =>
+  body?.status === 'healthy');
 
 const current = { api: apiHealth, kuhi, anivexa };
 const states = Object.values(current).map((item) => item.status);
