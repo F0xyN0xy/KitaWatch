@@ -17,7 +17,7 @@ test('release sidecar builder only builds the playback proxy', async () => {
 });
 
 test('legacy API source folders are not referenced by debug startup', async () => {
-  const source = await readFile(new URL('../src-tauri/src/api_sidecar.rs', import.meta.url), 'utf8');
+  const source = (await readFile(new URL('../src-tauri/src/api_sidecar.rs', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
   const releaseModuleStart = source.indexOf('#[cfg(not(debug_assertions))]\nmod imp {');
   assert.notEqual(releaseModuleStart, -1);
   const debugModule = source.slice(0, releaseModuleStart);
