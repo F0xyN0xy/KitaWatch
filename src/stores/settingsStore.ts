@@ -46,8 +46,8 @@ function isLoopbackUrl(url: unknown): url is string {
 /**
  * The playback proxy is a bundled local sidecar. Ignore remote build-time
  * proxy URLs so a stale environment value cannot redirect local proxy calls.
- * Anivexa is hosted separately and is intentionally not covered by this
- * loopback-only validation.
+ * Provider discovery, including Anivexa, is routed through the public
+ * KitaWatch API and is not configured in this client-side store.
  */
 function localProxyDefault(env: unknown, fallback: string): string {
   return isLoopbackUrl(env) ? (env as string) : fallback;
@@ -78,29 +78,13 @@ interface SettingsState {
   enableConsumetFallback: boolean;
   /** Local proxy sidecar (CORS + referer + m3u8 rewrite). */
   proxyBaseUrl: string;
-  /** Hosted Anivexa service used for provider playback. */
-  anivexaBaseUrl: string;
   enableAnivexa: boolean;
   /** #4: remember fullscreen state and restore it on the next playback. */
   rememberFullscreen: boolean;
   /** #4: last fullscreen state (internal, persisted). */
   lastFullscreen: boolean;
-  /**
-   * Show hentai in search and discovery lists. Default off — see
-   * adultContentAllowed() in services/api.ts for the override rules
-   * (explicit name/genre searches always get through).
-   */
-  showAdultContent: boolean;
-  /**
-   * Push watch progress for adult (H) anime to AniList. Default off —
-   * independent from showAdultContent so a user can browse H titles
-   * without ever writing them to their public AniList history.
-   */
-  updateAdultProgress: boolean;
   /** Automatically add playable anime to the device-local KitaWatch list. */
   autoTrackKitaWatch: boolean;
-  /** Temporarily hide adult content while its providers are unavailable. */
-  adultProvidersUnavailable: boolean;
   /** Show the current anime/episode as Discord activity. */
   discordRichPresence: boolean;
   /**
@@ -125,14 +109,10 @@ interface SettingsState {
   setConsumetBaseUrl: (url: string) => void;
   setEnableConsumetFallback: (v: boolean) => void;
   setProxyBaseUrl: (url: string) => void;
-  setAnivexaBaseUrl: (url: string) => void;
   setEnableAnivexa: (v: boolean) => void;
   setRememberFullscreen: (v: boolean) => void;
   setLastFullscreen: (v: boolean) => void;
-  setShowAdultContent: (v: boolean) => void;
-  setUpdateAdultProgress: (v: boolean) => void;
   setAutoTrackKitaWatch: (v: boolean) => void;
-  setAdultProvidersUnavailable: (v: boolean) => void;
   setDiscordRichPresence: (v: boolean) => void;
 }
 
@@ -158,19 +138,11 @@ export const useSettingsStore = create<SettingsState>()(
       consumetBaseUrl: import.meta.env.VITE_CONSUMET_BASE_URL ?? 'http://localhost:3000',
       enableConsumetFallback: false,
       proxyBaseUrl: localProxyDefault(import.meta.env.VITE_PROXY_BASE_URL, 'http://localhost:8001'),
-      anivexaBaseUrl: (import.meta.env.VITE_ANIVEXA_BASE_URL as string | undefined)?.trim().replace(/\/+$/, '') || 'https://kitawatch-anivexa-yya5k.faable.link',
       enableAnivexa: true,
       rememberFullscreen: true,
       lastFullscreen: false,
-      showAdultContent: false,
-      // Never push adult-title progress to AniList unless the user
-      // explicitly opts in — H entries would otherwise land in their
-      // public activity feed the moment the toggle above is flipped.
-      updateAdultProgress: false,
       // Keep the local playback list enabled by default; users can opt out.
       autoTrackKitaWatch: true,
-      // Enabled by default while adult-content providers are under maintenance.
-      adultProvidersUnavailable: true,
       // Rich presence is on by default and always uses KitaWatch's own
       // Discord application — users never need a Developer Portal app.
       discordRichPresence: true,
@@ -193,20 +165,15 @@ export const useSettingsStore = create<SettingsState>()(
       setEnableConsumetFallback: (enableConsumetFallback) =>
         set({ enableConsumetFallback }),
       setProxyBaseUrl: (proxyBaseUrl) => set({ proxyBaseUrl }),
-      setAnivexaBaseUrl: (anivexaBaseUrl) => set({ anivexaBaseUrl }),
       setEnableAnivexa: (enableAnivexa) => set({ enableAnivexa }),
       setRememberFullscreen: (rememberFullscreen) => set({ rememberFullscreen }),
       setLastFullscreen: (lastFullscreen) => set({ lastFullscreen }),
-      setShowAdultContent: (showAdultContent) => set({ showAdultContent }),
-      setUpdateAdultProgress: (updateAdultProgress) => set({ updateAdultProgress }),
       setAutoTrackKitaWatch: (autoTrackKitaWatch) => set({ autoTrackKitaWatch }),
-      setAdultProvidersUnavailable: (adultProvidersUnavailable) =>
-        set({ adultProvidersUnavailable }),
       setDiscordRichPresence: (discordRichPresence) => set({ discordRichPresence }),
     }),
     {
       name: 'kitawatch-settings',
-      version: 14,
+      version: 16,
       migrate: (persisted, version) => {
         const s = { ...((persisted as Partial<SettingsState>) ?? {}) };
         if (version < 2) {
@@ -226,22 +193,11 @@ export const useSettingsStore = create<SettingsState>()(
             s.consumetBaseUrl = 'http://localhost:3000';
           }
         }
-        // v4 introduced the adult-content filter (showAdultContent). The
-        // key is absent in older persisted states, so it falls through to
-        // the false default above — upgrades get the safe default too.
-        // Nothing to rewrite here.
         if (version < 5) {
           // Rich presence became built-in: lock to the shared KitaWatch
           // Discord application ID so no user needs their own app.
           if (!s.discordAppId) s.discordAppId = '1553307716758536202';
           if (s.discordRichPresence == null) s.discordRichPresence = true;
-        }
-        // v6 introduced updateAdultProgress (AniList progress for H titles).
-        // Absent in older persisted states — the false default above applies,
-        // so upgrades keep the safe default. Nothing to rewrite.
-        if (version < 7) {
-          // Start the temporary provider-maintenance mode enabled on upgrade.
-          s.adultProvidersUnavailable = true;
         }
         if (version < 9) {
           s.subtitleEnabled = s.subtitleEnabled ?? true;
@@ -264,10 +220,17 @@ export const useSettingsStore = create<SettingsState>()(
         if (version < 13) {
           s.themeStyle = s.themeStyle ?? 'plum';
         }
-        if (version < 14) {
-          // Anivexa now runs as a separately hosted service instead of a bundled sidecar.
-          s.anivexaBaseUrl = 'https://kitawatch-anivexa-yya5k.faable.link';
+        if (version < 15) {
+          delete (s as Partial<SettingsState> & { anivexaBaseUrl?: string }).anivexaBaseUrl;
         }
+        const legacy = s as Partial<SettingsState> & {
+          showAdultContent?: boolean;
+          updateAdultProgress?: boolean;
+          adultProvidersUnavailable?: boolean;
+        };
+        delete legacy.showAdultContent;
+        delete legacy.updateAdultProgress;
+        delete legacy.adultProvidersUnavailable;
         return s as SettingsState;
       },
     },

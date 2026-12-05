@@ -49,7 +49,8 @@ export default function MyList() {
   // The active list may have been deleted — fall back to favorites.
   const effectiveId = activeId !== FAVORITES_ID && !activeList ? FAVORITES_ID : activeId;
 
-  const items: AnimeSummary[] = effectiveId === FAVORITES_ID ? favorites : (activeList?.anime ?? []);
+  const items: AnimeSummary[] = (effectiveId === FAVORITES_ID ? favorites : (activeList?.anime ?? []))
+    .filter((anime) => anime.isAdult !== true);
 
   const submitName = () => {
     const trimmed = nameDraft.trim();

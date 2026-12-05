@@ -1,12 +1,9 @@
 //! Sidecars.
 //!
-//! - Debug builds: spawn from local source checkouts (api/anime-api, proxy,
-//!   api/anivexa) so `git pull` in those folders takes effect immediately.
-//! - Release builds: spawn the bundled binaries next to the app exe.
+//! - Debug builds: spawn only the local playback proxy from `proxy/`.
+//! - Release builds: spawn the bundled playback proxy. Legacy Kuhi and
+//!   Anivexa executables are still detected for upgrade compatibility.
 //!   Python sidecars are PyInstaller --noconsole builds (no window).
-//!   Anivexa is spawned via std::process with CREATE_NO_WINDOW because
-//!   tauri's sidecar() cannot pass window-creation flags and pkg always
-//!   produces a console binary.
 //!
 //! The frontend talks to 127.0.0.1 — this only keeps the local
 //! instances alive and reaps them on exit.
@@ -153,7 +150,7 @@ mod imp {
             venv_python.to_string_lossy().into_owned()
         } else {
             note(format!(
-                "Python environment missing for {app} at {}; run `npm run setup:api` to create isolated environments",
+                "Python environment missing for playback proxy at {}; run `npm run setup:proxy`",
                 venv_python.display()
             ));
             python()
@@ -174,31 +171,11 @@ mod imp {
         match cmd.spawn() {
             Ok(child) => {
                 crate::proc_group::register(&child);
-                eprintln!("[kitawatch] started sidecar {app} on 127.0.0.1:{port}");
+                eprintln!("[kitawatch] started playback proxy on 127.0.0.1:{port}");
                 Some(child)
             }
             Err(e) => {
-                note(format!("failed to start {app}: {e}"));
-                None
-            }
-        }
-    }
-
-    fn spawn_node(dir: &PathBuf, script: &str, port: u16, logs: &Path) -> Option<Child> {
-        let mut cmd = Command::new("node");
-        cmd.arg(script)
-            .env("PORT", port.to_string())
-            .env("KITAWATCH_LOG_DIR", logs)
-            .current_dir(dir);
-        crate::proc_group::configure(&mut cmd);
-        match cmd.spawn() {
-            Ok(child) => {
-                crate::proc_group::register(&child);
-                eprintln!("[kitawatch] started sidecar {script} on 127.0.0.1:{port}");
-                Some(child)
-            }
-            Err(e) => {
-                note(format!("failed to start {script}: {e}"));
+                note(format!("failed to start playback proxy: {e}"));
                 None
             }
         }
@@ -208,38 +185,14 @@ mod imp {
         let mut procs = Vec::new();
         let logs = super::log_dir(app);
 
-        if port_open("127.0.0.1:8000") {
-            note("port 8000 already in use at launch — Kuhi sidecar NOT started (possible port conflict)");
-        } else if let Some(dir) = find_dir("KITAWATCH_API_DIR", &["api/anime-api", "anime-api"]) {
-            if let Some(c) = spawn_uvicorn(&dir, "api:app", 8000, &logs) {
-                procs.push(("Kuhi API", Proc::Dev(c)));
-            }
-        } else {
-            note("Kuhi API source not found — run `npm run setup:api`");
-        }
-
         if port_open("127.0.0.1:8001") {
-            note("port 8001 already in use at launch — proxy sidecar NOT started (possible port conflict)");
+            note("port 8001 already in use at launch — playback proxy NOT started (possible port conflict)");
         } else if let Some(dir) = find_dir("KITAWATCH_PROXY_DIR", &["proxy"]) {
-            if let Some(c) = spawn_uvicorn(&dir, "server:app", 8001, &logs) {
-                procs.push(("proxy", Proc::Dev(c)));
+            if let Some(child) = spawn_uvicorn(&dir, "server:app", 8001, &logs) {
+                procs.push(("proxy", Proc::Dev(child)));
             }
         } else {
-            note("proxy/ source not found");
-        }
-
-        if port_open("127.0.0.1:4000") {
-            note("port 4000 already in use at launch — Anivexa sidecar NOT started (possible port conflict)");
-        } else if let Some(dir) = find_dir("KITAWATCH_ANIVEXA_DIR", &["api/anivexa", "anivexa"]) {
-            if dir.join("server.js").exists() {
-                if let Some(c) = spawn_node(&dir, "server.js", 4000, &logs) {
-                    procs.push(("Anivexa API", Proc::Dev(c)));
-                }
-            } else {
-                note("api/anivexa/server.js missing — run `npm run setup:anivexa`");
-            }
-        } else {
-            note("Anivexa API source not found — run `npm run setup:anivexa` to enable it");
+            note("playback proxy source not found — expected proxy/");
         }
 
         procs
@@ -316,7 +269,7 @@ mod imp {
             }
         }
         note(format!(
-            "bundled sidecar missing: {plain} (checked {})",
+            "sidecar executable not found: {plain} (checked {})",
             candidates
                 .iter()
                 .map(|p| p.display().to_string())

@@ -52,7 +52,7 @@ Download the latest installer from
 | Windows | `KitaWatch_*_x64-setup.exe` (or `.msi`) |
 | Linux | `.deb`, `.rpm`, or `.AppImage` |
 
-Everything needed for the desktop runtime is bundled — **no Python, Node, or configuration needed**. The app starts its local playback proxy and currently retained compatibility sidecars on first launch. Metadata and provider requests also use hosted KitaWatch services, so an internet connection is required.
+Everything needed for the desktop runtime is bundled — **no Python, Node, or configuration needed**. The app starts its local playback proxy; old Kuhi and Anivexa sidecars are only detected for upgrade compatibility. Metadata and provider requests use hosted KitaWatch services, so an internet connection is required.
 
 **Updates are automatic**: the app checks GitHub Releases on launch and offers
 one-click, cryptographically signed updates.
@@ -84,19 +84,12 @@ React 19 + TypeScript + Vite + Tailwind v4
 ```
 
 The frontend uses the hosted KitaWatch API for catalogue and extraction requests
-and the separately hosted Anivexa service for Anivexa provider requests. The
-local playback proxy remains part of desktop playback for CORS, referer handling,
-and HLS playlist/segment forwarding.
-
-The desktop app still builds and starts local Kuhi and Anivexa compatibility
-sidecars, in addition to the playback proxy. They are retained in the current
-bundle and startup lifecycle; this release does **not** remove those processes.
-Their eventual removal needs a separate migration and runtime verification.
-
-The Kuhi source is fetched into the git-ignored `api/anime-api/` directory by
-`npm run setup:api`; tracked Anivexa sources live in `api/anivexa/`, and the
-playback proxy source lives in `proxy/`. Shell: Tauri v2 (Rust). Updates:
-minisign-signed.
+and the separately hosted Anivexa service for provider requests. The local
+playback proxy remains part of desktop playback for CORS, referer handling, and
+HLS playlist/segment forwarding. Kuhi and Anivexa are maintained in separate
+repositories; no API source checkout is required inside KitaWatch. New releases
+bundle only the playback proxy, while legacy Kuhi/Anivexa executables are still
+detected for upgrade compatibility.
 
 ## Building from source
 
@@ -104,13 +97,14 @@ Prerequisites: Node 18+, Rust toolchain, Python **3.12+**.
 
 ```bash
 npm install
-npm run tauri dev          # development (spawns sidecars from api/ sources)
+npm run setup:proxy        # create the local playback proxy environment
+npm run tauri dev          # start the desktop app and local playback proxy
 ```
 
-Release builds bundle the sidecars as windowless onefile binaries:
+Release builds bundle only the playback proxy as a windowless onefile binary:
 
 ```bash
-npm run build:sidecars     # PyInstaller + @yao-pkg/pkg -> src-tauri/binaries
+npm run build:sidecars     # PyInstaller -> src-tauri/binaries
 npm run tauri build        # installers -> src-tauri/target/release/bundle/
 ```
 

@@ -1,11 +1,11 @@
-﻿import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Artplayer from 'artplayer';
 import { invoke } from '@tauri-apps/api/core';
 import { Download } from 'lucide-react';
 import Hls from 'hls.js';
 import type { StreamSource, SubtitleTrack } from '@/types';
-import { proxy } from '@/services/api';
+import { proxy, resolveApiUrl } from '@/services/api';
 import { useIntroSkip } from '@/hooks/useIntroSkip';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useHistoryStore } from '@/stores/historyStore';
@@ -153,7 +153,7 @@ function EmbedPlayer({ source, onFatal }: Pick<Props, 'source' | 'onFatal'>) {
     return () => {
       if (frame) frame.src = 'about:blank';
     };
-  }, [source.url]);
+  }, [source.url, source.gatewayUrl]);
 
   let host = source.url;
   try {
@@ -313,16 +313,17 @@ function MediaPlayer({
     setSelectedSubtitleIndex(0);
     setSubtitleNotice('');
     setDownloadState({ busy: false, message: '' });
-  }, [source.url]);
+  }, [source.url, source.gatewayUrl]);
 
   const downloadEpisode = async () => {
     if (kind !== 'mp4' || downloadState.busy) return;
     setDownloadState({ busy: true, message: 'Downloading窶ｦ' });
     try {
+      const useGateway = !!source.gatewayUrl;
       const savedPath = await invoke<string>('download_episode', {
-        url: source.url,
+        url: useGateway ? resolveApiUrl(source.gatewayUrl!) : source.url,
         filename: `anime-${animeId}-episode-${episodeNumber}`,
-        referer: source.referer ?? null,
+        referer: useGateway ? null : source.referer ?? null,
       });
       setDownloadState({ busy: false, message: `Saved to ${savedPath}` });
     } catch (error) {
@@ -372,6 +373,7 @@ function MediaPlayer({
 
     const sub = latest.current.subtitles?.[0];
     const subType = sub ? subtitleFormat(sub.url) : null;
+    const mediaUrl = source.gatewayUrl ? resolveApiUrl(source.gatewayUrl) : source.url;
 
     const init = async () => {
       // Subtitles: remote subtitle hosts are usually CORS-locked, and a failed
@@ -383,7 +385,13 @@ function MediaPlayer({
         // allowlist), not /cors 窶・subtitle CDNs like dragonatepizza.online
         // rotate hosts exactly like segment CDNs do and would 403 on the
         // /cors allowlist.
-        for (const candidate of [sub.url, proxy.segment(sub.url)]) {
+        const primarySubtitleUrl = sub.gatewayUrl
+          ? resolveApiUrl(sub.gatewayUrl)
+          : sub.url;
+        for (const candidate of [
+          primarySubtitleUrl,
+          proxy.segment(sub.url, source.referer ?? ''),
+        ]) {
           try {
             const res = await fetch(candidate);
             if (res.ok) {
@@ -405,7 +413,7 @@ function MediaPlayer({
 
       const created = new Artplayer({
         container: containerRef.current,
-        url: source.url,
+        url: mediaUrl,
         poster: latest.current.poster,
         type: kind === 'hls' ? 'm3u8' : 'mp4',
         autoplay: true,
@@ -448,10 +456,12 @@ function MediaPlayer({
           : {}),
         customType: {
           m3u8: (video, url) => {
-            // Route every HLS stream through the local proxy: provider CDNs
-            // are referer-locked AND CORS-locked, so direct playback dies
-            // either way. The proxy rewrites segment URLs to /proxy_segment.
-            const finalUrl = proxy.m3u8(url, source.referer ?? '');
+            // The hosted gateway already rewrites master/nested playlists and
+            // signs every child resource. Use it first; keep the local proxy as
+            // a migration fallback for streams not yet accepted by the gateway.
+            const finalUrl = source.gatewayUrl
+              ? resolveApiUrl(source.gatewayUrl)
+              : proxy.m3u8(url, source.referer ?? '');
             if (Hls.isSupported()) {
               hls = new Hls({ maxBufferLength: 30, enableWorker: true });
               hls.loadSource(finalUrl);
@@ -556,14 +566,19 @@ function MediaPlayer({
       if (sub && subType === 'ass') {
         loadJassub()
           .then(() => {
-            if (!cancelled) player.plugins.add(jassubPlugin(proxy.cors(sub.url)));
+            if (!cancelled) {
+              const subtitleUrl = sub.gatewayUrl
+                ? resolveApiUrl(sub.gatewayUrl)
+                : proxy.cors(sub.url);
+              player.plugins.add(jassubPlugin(subtitleUrl));
+            }
           })
           .catch(() => {
             setSubtitleNotice('Could not load ASS/SSA subtitles. Try another track or source.');
           });
       }
 
-      // Fatal error on direct mp4 files too
+      // Fatal error on MP4 playback too
       player.video.addEventListener('error', fail);
       disposers.push(() => player.video.removeEventListener('error', fail));
 
@@ -761,7 +776,7 @@ function MediaPlayer({
       subBlobUrl = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source.url, source.referer, kind, animeId, episodeNumber]);
+  }, [source.url, source.gatewayUrl, source.referer, kind, animeId, episodeNumber]);
 
   // Apply persisted subtitle visibility and appearance without recreating the player.
   useEffect(() => {
@@ -798,8 +813,11 @@ function MediaPlayer({
     let cancelled = false;
     let blobUrl: string | null = null;
     const loadTrack = async () => {
+      const primarySubtitleUrl = track.gatewayUrl
+        ? resolveApiUrl(track.gatewayUrl)
+        : track.url;
       for (const candidate of [
-        track.url,
+        primarySubtitleUrl,
         proxy.segment(track.url, source.referer ?? ''),
       ]) {
         try {

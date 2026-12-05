@@ -8,16 +8,13 @@
 // Policy:
 //  - Only push when the user is logged in.
 //  - Only push when an episode ends; loading metadata / starting playback is
-//    not enough to count an episode as watched.
-//  - H (adult) titles are pushed ONLY when updateAdultProgress is enabled.
-//  - Existing AniList progress is monotonic. Existing list status is preserved;
+//    not enough to count an episode as watched.//  - Existing AniList progress is monotonic. Existing list status is preserved;
 //    a missing entry is created as CURRENT.
 //  - Failures are swallowed with a console warning — sync must never break playback.
 
 import { saveListEntry } from './anilistSync';
 import { statusForProgressUpdate } from './anilistStatus';
 import { useAuthStore } from '@/stores/authStore';
-import { useSettingsStore } from '@/stores/settingsStore';
 
 interface RemoteProgress {
   progress: number;
@@ -78,12 +75,9 @@ export function resetPushedProgress(mediaId: number): void {
 export function mayPushProgress(isAdult: boolean | undefined): boolean {
   const { accessToken } = useAuthStore.getState();
   if (!accessToken) return false;
-  // Unknown adult status follows the existing regular-anime path; only an
-  // explicit true is gated by the user's adult-progress setting.
-  if (isAdult === true && !useSettingsStore.getState().updateAdultProgress) {
-    return false;
-  }
-  return true;
+  // Adult titles are never tracked by KitaWatch, even if a stale caller
+  // reaches this helper with an adult media ID.
+  return isAdult !== true;
 }
 
 /**

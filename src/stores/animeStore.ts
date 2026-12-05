@@ -46,7 +46,7 @@ export const useAnimeStore = create<AnimeState>()(
     (set, get) => ({
       favorites: [],
       toggleFavorite: (anime) =>
-        set((s) =>
+        anime.isAdult === true ? undefined : set((s) =>
           s.favorites.some((f) => f.id === anime.id)
             ? { favorites: s.favorites.filter((f) => f.id !== anime.id) }
             : { favorites: [anime, ...s.favorites] },
@@ -56,8 +56,14 @@ export const useAnimeStore = create<AnimeState>()(
       isFavorite: (id) => get().favorites.some((f) => f.id === id),
       mergeFavorites: (list) =>
         set((s) => {
-          const existing = new Set(s.favorites.map((f) => f.id));
-          return { favorites: [...s.favorites, ...list.filter((a) => !existing.has(a.id))] };
+          const allowedFavorites = s.favorites.filter((favorite) => favorite.isAdult !== true);
+          const existing = new Set(allowedFavorites.map((favorite) => favorite.id));
+          return {
+            favorites: [
+              ...allowedFavorites,
+              ...list.filter((anime) => anime.isAdult !== true && !existing.has(anime.id)),
+            ],
+          };
         }),
 
       customLists: [],
@@ -77,7 +83,7 @@ export const useAnimeStore = create<AnimeState>()(
         return id;
       },
       trackInKitaWatch: (anime) =>
-        set((s) => {
+        anime.isAdult === true ? undefined : set((s) => {
           // Adopt an existing user-created "KitaWatch" list so enabling this
           // feature never discards its entries when upgrading.
           const existing =
@@ -114,7 +120,7 @@ export const useAnimeStore = create<AnimeState>()(
         set((s) => ({ customLists: s.customLists.filter((l) => l.id !== id) }));
       },
       addToList: (listId, anime) =>
-        set((s) => ({
+        anime.isAdult === true ? undefined : set((s) => ({
           customLists: s.customLists.map((l) =>
             l.id === listId && !l.anime.some((a) => a.id === anime.id)
               ? { ...l, anime: [anime, ...l.anime] }
@@ -122,7 +128,7 @@ export const useAnimeStore = create<AnimeState>()(
           ),
         })),
       upsertToList: (listId, anime) =>
-        set((s) => ({
+        anime.isAdult === true ? undefined : set((s) => ({
           customLists: s.customLists.map((l) => {
             if (l.id !== listId) return l;
             const idx = l.anime.findIndex((a) => a.id === anime.id);

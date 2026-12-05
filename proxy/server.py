@@ -1,5 +1,9 @@
+import asyncio
+import ipaddress
+import os
 import re
-from urllib.parse import quote, urlencode, urljoin, urlparse
+import socket
+from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 from curl_cffi.requests import AsyncSession
 from fastapi import FastAPI, Query
@@ -8,21 +12,35 @@ from fastapi.responses import JSONResponse, Response
 
 app = FastAPI()
 
-# CORS: any localhost origin may call us (the desktop app). Credentials are
-# never involved, so "*" is safe here.
+# Only the KitaWatch desktop origins may use this local relay from a browser.
+# CORS alone is not authorization, so the middleware below also rejects
+# browser requests carrying an untrusted Origin before any upstream fetch.
+ALLOWED_APP_ORIGINS = {
+    "http://localhost:1420",
+    "http://127.0.0.1:1420",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "tauri://localhost",
+}
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
+    allow_origins=sorted(ALLOWED_APP_ORIGINS),
+    allow_methods=["GET", "HEAD"],
     allow_headers=["*"],
+    allow_credentials=False,
 )
 
-# Domains we are willing to fetch on behalf of the app. Suffix match.
-# NOTE: the playback routes (proxy_m3u8/proxy_segment) deliberately have NO
-# allowlist — provider CDNs rotate nested hosts weekly (megaplay alone has
-# burned through a dozen), so host matching there is unwinnable whack-a-mole.
-# The allowlist below stays for /cors, /fetch and /kwik, which return
-# arbitrary content to the page and still need guarding.
+
+@app.middleware("http")
+async def reject_untrusted_browser_origins(request, call_next):
+    origin = request.headers.get("origin")
+    if origin and origin not in ALLOWED_APP_ORIGINS:
+        return JSONResponse({"error": "origin not allowed"}, status_code=403)
+    return await call_next(request)
+
+# The generic /cors, /fetch and /kwik routes require this explicit host list.
+# HLS routes accept rotating public CDNs but are restricted to public HTTPS
+# destinations and trusted desktop origins.
 DEFAULT_ALLOWLIST = {
     # metadata / community APIs
     "anikage.cc",
@@ -35,11 +53,7 @@ DEFAULT_ALLOWLIST = {
     "nyaa.si",
     # providers
     "1anime.app",
-    "kitawatch-anivexa-yya5k.faable.link",  # hosted KitaWatch Anivexa API
     "anify.tv",       # Anify public API (api.anify.tv)
-    # local sidecars
-    "localhost",
-    "127.0.0.1",
     # Provider CDNs (m3u8/subtitle hosts the watch endpoints return; these are
     # referer-locked and CORS-locked, so they only play through us)
     "vid-cdn.xyz",      # anizone (seiryuu.vid-cdn.xyz)
@@ -55,14 +69,9 @@ DEFAULT_ALLOWLIST = {
     "r66nv9ed.com",     # gn1r5n / anikage servers (edge*.r66nv9ed.com)
     "mkissa.to",        # mkissa mirror
     "animedunya.in",    # animedunya provider
-    # hentai providers
-    "hanime.tv",
-    "hstream.moe",
-    "hentaiocean.com",
 }
 
 # Optional operator override: comma-separated extra hosts.
-import os
 
 ALLOWLIST = DEFAULT_ALLOWLIST | {
     h.strip().lower() for h in os.environ.get("PROXY_ALLOWLIST", "").split(",") if h.strip()
@@ -77,10 +86,61 @@ BROWSER_PROFILES = ["chrome131", "chrome124", "chrome120"]
 BROWSER = BROWSER_PROFILES[0]
 
 
+def _validate_public_https_url(url: str) -> str:
+    """Reject malformed, non-HTTPS, and non-public upstream destinations.
+
+    DNS is checked before each request and redirect. The HTTP client resolves
+    the hostname separately, so hosting/network egress rules remain the final
+    defence against DNS rebinding.
+    """
+    try:
+        parsed = urlsplit(url)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError as error:
+        raise ValueError("invalid upstream URL") from error
+
+    if (
+        parsed.scheme.lower() != "https"
+        or not host
+        or parsed.username is not None
+        or parsed.password is not None
+        or port not in (None, 443)
+    ):
+        raise ValueError("only public HTTPS upstream URLs are allowed")
+
+    try:
+        literal = ipaddress.ip_address(host.split("%", 1)[0])
+        addresses = [literal]
+    except ValueError:
+        try:
+            records = socket.getaddrinfo(host, port or 443, type=socket.SOCK_STREAM)
+        except OSError as error:
+            raise ValueError("upstream host could not be resolved") from error
+        addresses = [
+            ipaddress.ip_address(record[4][0].split("%", 1)[0])
+            for record in records
+        ]
+
+    if not addresses or any(not address.is_global for address in addresses):
+        raise ValueError("upstream host resolves to a non-public address")
+    return url
+
+
 def host_allowed(url: str) -> bool:
     try:
-        host = (urlparse(url).hostname or "").lower()
+        parsed = urlsplit(url)
+        host = (parsed.hostname or "").lower().rstrip(".")
+        port = parsed.port
     except ValueError:
+        return False
+    if (
+        parsed.scheme.lower() != "https"
+        or not host
+        or parsed.username is not None
+        or parsed.password is not None
+        or port not in (None, 443)
+    ):
         return False
     return host in ALLOWLIST or any(host.endswith("." + a) for a in ALLOWLIST)
 
@@ -97,25 +157,54 @@ def _headers(referer: str | None) -> dict[str, str]:
     return h
 
 
-async def _get(url: str, referer: str | None, timeout: float):
-    """One browser-impersonated GET. Raises on network errors.
+async def _get(
+    url: str,
+    referer: str | None,
+    timeout: float,
+    *,
+    require_allowlist: bool = False,
+):
+    """Fetch a public HTTPS URL, validating every redirect destination."""
+    current = url
+    redirect_codes = {301, 302, 303, 307, 308}
 
-    Tries the impersonation profiles newest-first: the installed curl_cffi
-    may not ship the newest profile, and older ones get flagged by
-    Cloudflare over time. An invalid profile name raises immediately, so
-    we can cheaply probe down the list.
-    """
-    last_err: Exception | None = None
-    for profile in BROWSER_PROFILES:
-        try:
-            async with AsyncSession(impersonate=profile, timeout=timeout) as client:
-                return await client.get(url, headers=_headers(referer))
-        except Exception as e:
-            last_err = e
-            msg = str(e).lower()
-            if "impersonate" not in msg and "profile" not in msg:
-                raise
-    raise last_err or RuntimeError("no impersonation profile available")
+    for hop in range(6):
+        await asyncio.to_thread(_validate_public_https_url, current)
+        if require_allowlist and not host_allowed(current):
+            raise ValueError("redirect host is not allowlisted")
+        last_err: Exception | None = None
+        response = None
+
+        for profile in BROWSER_PROFILES:
+            try:
+                async with AsyncSession(impersonate=profile, timeout=timeout) as client:
+                    response = await client.get(
+                        current,
+                        headers=_headers(referer),
+                        allow_redirects=False,
+                    )
+                break
+            except Exception as error:
+                last_err = error
+                message = str(error).lower()
+                if "impersonate" not in message and "profile" not in message:
+                    raise
+
+        if response is None:
+            raise last_err or RuntimeError("no impersonation profile available")
+
+        if response.status_code not in redirect_codes:
+            return response
+
+        location = response.headers.get("location")
+        if not location:
+            return response
+        if hop >= 5:
+            raise ValueError("upstream redirect limit exceeded")
+
+        current = urljoin(current, location)
+
+    raise ValueError("upstream redirect limit exceeded")
 
 
 @app.get("/cors")
@@ -125,9 +214,9 @@ async def cors(u: str = Query(...), ref: str | None = None, request: object = No
     if not host_allowed(u):
         return JSONResponse({"error": "host not allowed"}, status_code=403)
     try:
-        r = await _get(u, ref, 30.0)
+        r = await _get(u, ref, 30.0, require_allowlist=True)
     except Exception as e:
-        print(f"[proxy error] {e}")
+        print(f"[proxy error] {type(e).__name__}")
         return JSONResponse(
             {
                 "error": "Proxy request failed",
@@ -139,7 +228,6 @@ async def cors(u: str = Query(...), ref: str | None = None, request: object = No
         status_code=r.status_code,
         media_type=r.headers.get("content-type", "application/octet-stream"),
         headers={
-            "Access-Control-Allow-Origin": "*",
             "Cache-Control": "no-cache",
         },
     )
@@ -155,7 +243,7 @@ async def proxy_m3u8(url: str = Query(...), referer: str | None = None):
     try:
         r = await _get(url, referer, 30.0)
     except Exception as e:
-        print(f"[proxy error] {e}")
+        print(f"[proxy error] {type(e).__name__}")
         return JSONResponse({"error": "proxy request failed"}, status_code=502)
     if r.status_code != 200:
         return Response(
@@ -168,7 +256,6 @@ async def proxy_m3u8(url: str = Query(...), referer: str | None = None):
         content=out,
         media_type="application/vnd.apple.mpegurl",
         headers={
-            "Access-Control-Allow-Origin": "*",
             "Cache-Control": "no-cache",
         },
     )
@@ -230,7 +317,7 @@ async def proxy_segment(url: str = Query(...), referer: str | None = None):
     try:
         r = await _get(url, referer, 60.0)
     except Exception as e:
-        print(f"[proxy error] {e}")
+        print(f"[proxy error] {type(e).__name__}")
         return JSONResponse({"error": "proxy request failed"}, status_code=502)
 
     ctype = r.headers.get("content-type", "")
@@ -244,10 +331,7 @@ async def proxy_segment(url: str = Query(...), referer: str | None = None):
         return Response(
             content=out,
             media_type="application/vnd.apple.mpegurl",
-            headers={
-                "Access-Control-Allow-Origin": "*",
-                "Cache-Control": "no-cache",
-            },
+            headers={"Cache-Control": "no-cache"},
         )
 
     return Response(
@@ -255,7 +339,6 @@ async def proxy_segment(url: str = Query(...), referer: str | None = None):
         status_code=r.status_code,
         media_type=r.headers.get("content-type", "application/octet-stream"),
         headers={
-            "Access-Control-Allow-Origin": "*",
             "Cache-Control": "no-cache",
         },
     )
@@ -267,15 +350,14 @@ async def fetch_url(u: str = Query(...), ref: str | None = None):
     if not host_allowed(u):
         return JSONResponse({"error": "host not allowed"}, status_code=403)
     try:
-        r = await _get(u, ref, 30.0)
+        r = await _get(u, ref, 30.0, require_allowlist=True)
     except Exception as e:
-        print(f"[proxy error] {e}")
+        print(f"[proxy error] {type(e).__name__}")
         return JSONResponse({"error": "proxy request failed"}, status_code=502)
     return Response(
         content=r.content,
         status_code=r.status_code,
         media_type=r.headers.get("content-type", "application/octet-stream"),
-        headers={"Access-Control-Allow-Origin": "*"},
     )
 
 
@@ -321,7 +403,7 @@ async def animepahe(
             r = await _get(f"{base}/api?{qs}", f"{base}/", 30.0)
         except Exception as e:
             last_err = "animepahe mirror failed"
-            print(f"[proxy animepahe error] {e}")
+            print(f"[proxy animepahe error] {type(e).__name__}")
             continue
         # Cloudflare may challenge one mirror but not another — rotate on
         # challenge-ish statuses instead of giving up after the first.
@@ -332,7 +414,6 @@ async def animepahe(
             content=r.content,
             status_code=r.status_code,
             media_type="application/json",
-            headers={"Access-Control-Allow-Origin": "*"},
         )
     return JSONResponse({"error": last_err}, status_code=502)
 
@@ -343,13 +424,12 @@ async def kwik(u: str = Query(...)):
     if not host_allowed(u):
         return JSONResponse({"error": "host not allowed"}, status_code=403)
     try:
-        r = await _get(u, "https://kwik.si/", 30.0)
+        r = await _get(u, "https://kwik.si/", 30.0, require_allowlist=True)
     except Exception as e:
-        print(f"[proxy error] {e}")
+        print(f"[proxy error] {type(e).__name__}")
         return JSONResponse({"error": "proxy request failed"}, status_code=502)
     return Response(
         content=r.content,
         status_code=r.status_code,
         media_type=r.headers.get("content-type", "text/html"),
-        headers={"Access-Control-Allow-Origin": "*"},
     )

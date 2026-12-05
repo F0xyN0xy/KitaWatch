@@ -94,6 +94,14 @@ pub async fn exchange_anilist_token(
         .ok_or_else(|| "AniList returned no access_token".to_string())
 }
 
+fn download_status_error(status: reqwest::StatusCode) -> String {
+    if status == reqwest::StatusCode::FORBIDDEN {
+        "Media server refused this download (403 Forbidden). This source may support playback but not direct file downloads.".to_string()
+    } else {
+        format!("Media server returned {status}")
+    }
+}
+
 /// Download a direct, non-HLS MP4 file into KitaWatch's app-data downloads folder.
 /// Only HTTPS video/mp4 or application/octet-stream responses are accepted; HLS
 /// manifests, embedded players, and non-HTTPS URLs are deliberately unsupported.
@@ -152,7 +160,7 @@ pub async fn download_episode(
         .await
         .map_err(|e| format!("Download request failed: {e}"))?;
     if !response.status().is_success() {
-        return Err(format!("Media server returned {}", response.status()));
+        return Err(download_status_error(response.status()));
     }
     if response.url().scheme() != "https" {
         return Err(
@@ -541,4 +549,23 @@ pub fn discord_presence_clear() -> Result<(), String> {
     }
     *guard = None;
     Ok(())
+}
+
+#[cfg(test)]
+mod download_status_tests {
+    use super::download_status_error;
+
+    #[test]
+    fn forbidden_download_explains_that_the_source_refused_the_request() {
+        let message = download_status_error(reqwest::StatusCode::FORBIDDEN);
+        assert!(message.contains("403 Forbidden"));
+        assert!(message.contains("may support playback"));
+        assert!(message.contains("direct file downloads"));
+    }
+
+    #[test]
+    fn other_http_errors_keep_their_status() {
+        let message = download_status_error(reqwest::StatusCode::NOT_FOUND);
+        assert_eq!(message, "Media server returned 404 Not Found");
+    }
 }

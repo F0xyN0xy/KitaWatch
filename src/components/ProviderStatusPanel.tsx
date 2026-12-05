@@ -6,10 +6,10 @@ import type { ProviderStatus as ProviderStatusData } from '@/types';
 
 type CheckState = 'checking' | 'available' | 'unavailable';
 
-function formatLatency(seconds?: number): string | undefined {
-  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return undefined;
-  return seconds < 1 ? `${Math.round(seconds * 1000)} ms` : `${seconds.toFixed(2)} s`;
-}
+const ADAPTER_LABELS: Record<string, string> = {
+  kuhi: 'Kuhi adapter',
+  anivexa: 'Anivexa adapter',
+};
 
 export default function ProviderStatusPanel() {
   const [state, setState] = useState<CheckState>('checking');
@@ -27,7 +27,7 @@ export default function ProviderStatusPanel() {
       setCheckedAt(Date.now());
     } catch (err) {
       setData(null);
-      setError(err instanceof Error ? err.message : 'Could not reach the Kuhi API');
+      setError(err instanceof Error ? err.message : 'Could not reach the KitaWatch API');
       setState('unavailable');
       setCheckedAt(Date.now());
     }
@@ -37,8 +37,7 @@ export default function ProviderStatusPanel() {
     void refresh();
   }, [refresh]);
 
-  const available = new Set(data?.available ?? []);
-  const providerNames = [...new Set([...(data?.ranking ?? []), ...(data?.available ?? [])])];
+  const adapters = Object.entries(data?.adapters ?? {});
   const statusIcon =
     state === 'checking' ? (
       <Activity className="h-4 w-4 animate-pulse text-amber-300" />
@@ -58,10 +57,10 @@ export default function ProviderStatusPanel() {
           <div className="flex items-center gap-2 text-sm font-medium text-white">
             {statusIcon}
             {state === 'checking'
-              ? 'Checking Kuhi API…'
+              ? 'Checking KitaWatch API…'
               : state === 'available'
-                ? 'Kuhi API reachable'
-                : 'Kuhi API unavailable'}
+                ? 'KitaWatch API reachable'
+                : 'KitaWatch API unavailable'}
           </div>
         </div>
         <Button variant="outline" size="sm" onClick={() => void refresh()} disabled={state === 'checking'}>
@@ -76,47 +75,44 @@ export default function ProviderStatusPanel() {
         </p>
       )}
 
-      {state === 'available' && providerNames.length > 0 && (
+      {state === 'available' && adapters.length > 0 && (
         <ul className="mt-4 space-y-2">
-          {providerNames.map((name) => {
-            const isAvailable = available.has(name);
-            const latency = formatLatency(data?.latency?.[name]?.avg_seconds);
-            const failures = data?.latency?.[name]?.failures;
+          {adapters.map(([name, adapter]) => {
+            const configured = adapter.configured === true;
+            const registered = adapter.registered === true;
             return (
               <li key={name} className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span className="flex min-w-0 items-center gap-2 text-zinc-300">
-                  {isAvailable ? (
+                  {registered && configured ? (
                     <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                   ) : (
                     <XCircle className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
                   )}
-                  <span className="truncate">{name}</span>
-                  {name === data?.defaultProvider && (
-                    <span className="rounded-full bg-accent-600/15 px-2 py-0.5 text-[10px] text-accent-300">
-                      Default
-                    </span>
-                  )}
+                  <span className="truncate">{ADAPTER_LABELS[name] ?? name}</span>
                 </span>
                 <span className="text-xs text-zinc-500">
-                  {isAvailable ? 'Reported available' : 'Not reported available'}
-                  {latency ? ` · avg ${latency}` : ''}
-                  {typeof failures === 'number' ? ` · ${failures} failures` : ''}
+                  {registered ? 'Registered' : 'Not registered'}
+                  {' · '}
+                  {configured ? 'Configured' : 'Not configured'}
                 </span>
+                {adapter.reason && (
+                  <span className="w-full text-right text-xs text-zinc-500">{adapter.reason}</span>
+                )}
               </li>
             );
           })}
         </ul>
       )}
 
-      {state === 'available' && providerNames.length === 0 && (
+      {state === 'available' && adapters.length === 0 && (
         <p className="mt-3 text-xs text-zinc-500">
-          The Kuhi API responded, but it did not return a provider list.
+          The KitaWatch API responded, but it did not return adapter status information.
         </p>
       )}
 
       <p className="mt-4 text-xs text-zinc-600">
         {checkedAt ? `Last checked ${new Date(checkedAt).toLocaleTimeString()} · ` : ''}
-        These are the providers reported by Kuhi’s status endpoint, not a guarantee that every anime or episode will play.
+        This endpoint reports adapter registration and configuration, not live provider availability or guaranteed playback.
       </p>
     </section>
   );

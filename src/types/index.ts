@@ -65,7 +65,14 @@ export interface StreamSource {
    */
   type: 'hls' | 'mp4' | 'dash' | 'embed' | 'unknown';
   url: string;
+  /** Signed URL on the hosted KitaWatch API; preferred over the upstream URL. */
+  gatewayUrl?: string;
+  /** Why a gateway URL was not issued (e.g. unavailable or unsupported_embed). */
+  gatewayStatus?: string;
   referer?: string;
+  /** Adapter that produced this stream (e.g. reanime, animegg, 2dhive). */
+  provider?: string;
+  /** Actual playback server label; kept separate from the adapter identity. */
   server?: string;
   audio?: 'sub' | 'dub';
   quality?: string;
@@ -82,6 +89,9 @@ export interface StreamSource {
 
 export interface SubtitleTrack {
   url: string;
+  /** Signed subtitle relay URL on the hosted KitaWatch API. */
+  gatewayUrl?: string;
+  gatewayStatus?: string;
   lang: string;
 }
 
@@ -94,14 +104,18 @@ export interface ExtractResponse {
   subtitles?: SubtitleTrack[];
 }
 
-/** GET /anime/providers/status */
+/** GET /providers/unified/status */
 export interface ProviderStatus {
-  defaultProvider?: string;
-  ranking?: string[];
-  available?: string[];
-  latency?: Record<string, { avg_seconds?: number; failures?: number }>;
+  adapters?: Record<
+    string,
+    {
+      configured?: boolean;
+      registered?: boolean;
+      baseUrlConfigured?: boolean;
+      reason?: string | null;
+    }
+  >;
 }
-
 export type AudioType = 'sub' | 'dub';
 
 export type FilterSort =

@@ -1,4 +1,4 @@
-import { proxy } from './api';
+import { proxy, resolveApiUrl } from './api';
 import type { StreamSource } from '@/types';
 import { classifySourceKind, mediaResponseVerdict } from './sourceType';
 
@@ -8,13 +8,9 @@ import { classifySourceKind, mediaResponseVerdict } from './sourceType';
  * hits them. Probing marks each URL as playable or dead so the source list
  * can bury dead ones instead of letting the user click through them.
  *
- * Path per type matches playback exactly:
- * - HLS is always routed through the local proxy (referer-locked hosts), so
- *   probe through proxy.m3u8 — a failure there is a guaranteed playback
- *   failure.
- * - MP4 plays directly in <video> (no CORS needed for playback), so a probe
- *   failure via the proxy is inconclusive — the stream stays "unknown"
- *   rather than "dead".
+ * Signed hosted gateway URLs are preferred for both HLS and MP4. The local
+ * proxy remains a fallback for streams not accepted by the gateway. A 404/410
+ * confirms a missing resource; timeouts and transient failures remain unknown.
  */
 
 const CACHE_TTL_MS = 5 * 60_000;
@@ -44,34 +40,41 @@ async function probeOne(s: StreamSource): Promise<boolean | undefined> {
   if (kind === 'embed') return undefined;
   if (kind === 'unknown') return false;
   try {
+    const gatewayUrl = s.gatewayUrl ? resolveApiUrl(s.gatewayUrl) : undefined;
     if (kind === 'hls') {
-      // Same pipeline the player uses; response is the (rewritten) manifest.
-      const res = await fetchWithTimeout(proxy.m3u8(s.url, s.referer ?? ''));
+      // The gateway returns a rewritten manifest with signed child resources.
+      const target = gatewayUrl ?? proxy.m3u8(s.url, s.referer ?? '');
+      const res = await fetchWithTimeout(target);
       return mediaResponseVerdict('hls', res.status, res.headers.get('content-type'), await res.text());
     }
-    // MP4: HEAD keeps it cheap (no body). 405/501 = "unknown", not dead —
-    // the direct <video> path may still work even if the proxy can't tell.
-    // A 200 with an HTML/JSON content type is a webpage, not a video.
-    const res = await fetchWithTimeout(proxy.cors(s.url), { method: 'HEAD' });
+    // HEAD keeps the MP4 probe cheap and exercises the same gateway URL used by the player.
+    const target = gatewayUrl ?? proxy.cors(s.url);
+    const res = await fetchWithTimeout(target, { method: 'HEAD' });
     return mediaResponseVerdict('mp4', res.status, res.headers.get('content-type'));
   } catch {
-    return kind === 'hls' ? false : undefined;
+    // A probe timeout/network error is not proof that the source is permanently
+    // dead. Keep it selectable and let the actual player determine playback.
+    return undefined;
   }
 }
 
 /** Probe one stream; cached per URL for a few minutes. undefined = unknown. */
 export function probeStream(s: StreamSource): Promise<boolean | undefined> {
-  const hit = cache.get(s.url);
+  const cacheKey = s.gatewayUrl ?? s.url;
+  const hit = cache.get(cacheKey);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return Promise.resolve(hit.ok);
 
-  let p = inflight.get(s.url);
+  let p = inflight.get(cacheKey);
   if (!p) {
     p = probeOne(s).then((ok) => {
-      cache.set(s.url, { at: Date.now(), ok });
-      inflight.delete(s.url);
+      // Cache only conclusive results. Inconclusive proxy errors/timeouts
+      // should be eligible for another probe on the next discovery.
+      if (ok !== undefined) cache.set(cacheKey, { at: Date.now(), ok });
+      else cache.delete(cacheKey);
+      inflight.delete(cacheKey);
       return ok;
     });
-    inflight.set(s.url, p);
+    inflight.set(cacheKey, p);
   }
   return p;
 }

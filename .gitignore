@@ -5,11 +5,6 @@ src-tauri/gen
 *.log
 .DS_Store
 
-# cloned third-party APIs — fetched via npm run setup:api / setup:anivexa
-# Vendored sidecar sources
-api/anime-api/
-api/anivexa/.git/
-api/anivexa/node_modules/
 *.pyc
 
 # python sidecars

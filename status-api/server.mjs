@@ -1,5 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
+import { attachBotGatewayMetrics, sanitizePublicStatusPayload } from './public-status.mjs';
 
 const PORT = Number(process.env.PORT || 3000);
 const API_BASE = (process.env.UPTIMEROBOT_API_BASE || 'https://api.uptimerobot.com/v3').replace(/[/]+$/, '');
@@ -8,6 +9,16 @@ const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const UPTIMEROBOT_API_KEY = process.env.UPTIMEROBOT_API_KEY || '';
 const STATUS_COLLECTOR_TOKEN = process.env.STATUS_COLLECTOR_TOKEN || '';
 const STATUS_CACHE_TTL_MS = Number(process.env.STATUS_CACHE_TTL_MS || 30_000);
+const BOT_HEALTH_ENDPOINTS = [
+  { key: 'rekoda', url: process.env.REKODA_HEALTH_URL || 'https://rekoda.wispbyte.app/health' },
+  { key: 'kitawatch', url: process.env.KITAWATCH_BOT_HEALTH_URL || 'https://kitawatch.wispbyte.app/health' },
+  { key: 'rune', url: process.env.RUNE_HEALTH_URL || 'https://runebot.wispbyte.app/health' },
+];
+const BOT_MONITOR_IDS = {
+  rekoda: process.env.REKODA_MONITOR_ID?.trim() || '',
+  kitawatch: process.env.KITAWATCH_BOT_MONITOR_ID?.trim() || '',
+  rune: process.env.RUNE_MONITOR_ID?.trim() || '',
+};
 const CACHE_HEADERS = { 'Cache-Control': 'public, max-age=15, stale-while-revalidate=30' };
 
 let cachedPayload = null;
@@ -27,24 +38,7 @@ function sendJson(response, statusCode, payload, extraHeaders = {}) {
 }
 
 function unwrapStatusPayload(payload) {
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-    throw new Error('Supabase returned an invalid status payload');
-  }
-
-  // Monitor URLs are private configuration details. Never expose the URL
-  // stored in historical database rows through the public status endpoint.
-  return {
-    ...payload,
-    services: Array.isArray(payload.services)
-      ? payload.services.map((service) => ({
-          ...service,
-          name: /^https?:\/\//i.test(String(service.name ?? ''))
-            ? 'Monitored service'
-            : service.name,
-          description: 'Availability and response-time monitoring.',
-        }))
-      : [],
-  };
+  return sanitizePublicStatusPayload(payload);
 }
 
 function normalizeStatus(value) {
@@ -200,6 +194,27 @@ async function collectSnapshot() {
   return collectionInFlight;
 }
 
+async function fetchBotGatewayMetric(endpoint) {
+  try {
+    const response = await fetch(endpoint.url, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(5_000),
+    });
+    // Bot health endpoints intentionally return HTTP 503 while Discord is not ready.
+    // Still read their JSON body so the public status page can show "Not connected".
+    const payload = await response.json();
+    const latency = numberOrNull(payload?.gatewayLatencyMs);
+    return {
+      key: endpoint.key,
+      gatewayLatencyMs: response.ok && latency !== null && latency >= 0 ? latency : null,
+      gatewayReady: typeof payload?.discordReady === 'boolean' ? payload.discordReady : null,
+    };
+  } catch (error) {
+    console.warn('Bot gateway metric unavailable for ' + endpoint.key + ':', error.message);
+    return { key: endpoint.key, gatewayLatencyMs: null, gatewayReady: null };
+  }
+}
+
 async function loadLegacyStatus() {
   const monitors = await loadMonitors();
   const services = monitors.map((monitor) => ({
@@ -235,9 +250,13 @@ async function getStatus() {
     const statusRequest = SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
       ? supabaseRpc('get_status_page_data', {})
       : loadLegacyStatus();
-    refreshInFlight = statusRequest
-      .then((payload) => {
-        cachedPayload = unwrapStatusPayload(payload);
+    const configuredBotEndpoints = BOT_HEALTH_ENDPOINTS.filter(({ key }) => BOT_MONITOR_IDS[key]);
+    refreshInFlight = Promise.all([
+      statusRequest,
+      Promise.all(configuredBotEndpoints.map(fetchBotGatewayMetric)),
+    ])
+      .then(([payload, metrics]) => {
+        cachedPayload = attachBotGatewayMetrics(unwrapStatusPayload(payload), metrics, BOT_MONITOR_IDS);
         cachedAt = Date.now();
         return cachedPayload;
       })
