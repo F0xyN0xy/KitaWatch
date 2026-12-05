@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 from unittest.mock import patch
 
@@ -21,9 +22,28 @@ class ProxyDestinationSecurityTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "non-public"):
                 server._validate_public_https_url("https://cdn.krussdomi.com/master.m3u8")
 
+    def test_mixed_public_and_private_dns_answers_are_rejected(self):
+        mixed_dns = [
+            (None, None, None, None, ("93.184.216.34", 443)),
+            (None, None, None, None, ("192.168.1.20", 443)),
+        ]
+        with patch.object(server.socket, "getaddrinfo", return_value=mixed_dns):
+            with self.assertRaisesRegex(ValueError, "non-public"):
+                server._validate_public_https_url("https://cdn.krussdomi.com/master.m3u8")
+
     def test_loopback_ip_literal_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "non-public"):
             server._validate_public_https_url("https://127.0.0.1/admin")
+
+    def test_ipv6_loopback_ip_literal_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "non-public"):
+            server._validate_public_https_url("https://[::1]/admin")
+
+    def test_embedded_credentials_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "only public HTTPS"):
+            server._validate_public_https_url(
+                "https://user:password@cdn.krussdomi.com/master.m3u8"
+            )
 
     def test_non_https_and_nonstandard_ports_are_rejected(self):
         with self.assertRaises(ValueError):
@@ -64,11 +84,46 @@ class ProxyDestinationSecurityTests(unittest.TestCase):
             patch.object(server.socket, "getaddrinfo", return_value=public_dns),
         ):
             with self.assertRaisesRegex(ValueError, "non-public"):
-                import asyncio
                 asyncio.run(server._get(
                     "https://hls.krussdomi.com/master.m3u8",
                     None,
                     5.0,
+                ))
+
+        self.assertEqual(calls, ["https://hls.krussdomi.com/master.m3u8"])
+
+    def test_generic_route_redirect_to_non_allowlisted_host_is_blocked(self):
+        calls = []
+
+        class FakeResponse:
+            status_code = 302
+            headers = {"location": "https://attacker.example/redirected"}
+
+        class FakeSession:
+            def __init__(self, **_kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return None
+
+            async def get(self, url, **_kwargs):
+                calls.append(url)
+                return FakeResponse()
+
+        public_dns = [(None, None, None, None, ("93.184.216.34", 443))]
+        with (
+            patch.object(server, "AsyncSession", FakeSession),
+            patch.object(server.socket, "getaddrinfo", return_value=public_dns),
+        ):
+            with self.assertRaisesRegex(ValueError, "redirect host is not allowlisted"):
+                asyncio.run(server._get(
+                    "https://hls.krussdomi.com/master.m3u8",
+                    None,
+                    5.0,
+                    require_allowlist=True,
                 ))
 
         self.assertEqual(calls, ["https://hls.krussdomi.com/master.m3u8"])
