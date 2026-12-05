@@ -549,7 +549,7 @@ export const api = {
       { audio, include_anivexa: includeAnivexa },
       WATCH_TIMEOUT_MS,
     ),
-  providersStatus: () => request<ProviderStatus>('/providers/status'),
+  providersStatus: () => request<ProviderStatus>('/providers/unified/status'),
 };
 
 /**

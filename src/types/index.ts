@@ -97,14 +97,18 @@ export interface ExtractResponse {
   subtitles?: SubtitleTrack[];
 }
 
-/** GET /anime/providers/status */
+/** GET /providers/unified/status */
 export interface ProviderStatus {
-  defaultProvider?: string;
-  ranking?: string[];
-  available?: string[];
-  latency?: Record<string, { avg_seconds?: number; failures?: number }>;
+  adapters?: Record<
+    string,
+    {
+      configured?: boolean;
+      registered?: boolean;
+      baseUrlConfigured?: boolean;
+      reason?: string | null;
+    }
+  >;
 }
-
 export type AudioType = 'sub' | 'dub';
 
 export type FilterSort =
