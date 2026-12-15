@@ -95,7 +95,7 @@ export default function VideoPlayer(props: Props) {
     return <EmbedPlayer source={props.source} onFatal={props.onFatal} />;
   }
   if (isDirectMedia(kind)) {
-    return <MediaPlayer {...props} kind={kind} />;
+    return <MediaPlayer key={kind} {...props} kind={kind} />;
   }
   return <UnsupportedSource source={props.source} onFatal={props.onFatal} />;
 }
@@ -282,6 +282,14 @@ function MediaPlayer({
   onFatal,
 }: Props & { kind: 'hls' | 'mp4' }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const hlsRef = useRef<Hls | null>(null);
+  const switchingRef = useRef(false);
+  const switchSequenceRef = useRef(0);
+  const progressCommittedRef = useRef(false);
+  const failedRef = useRef(false);
+  const flushPlaybackProgressRef = useRef<(() => void) | null>(null);
+  const currentEpisodeRef = useRef({ animeId, episodeNumber });
+  const loadedSourceKeyRef = useRef(`${kind}|${source.url}|${source.gatewayUrl ?? ''}|${source.referer ?? ''}|${animeId}|${episodeNumber}`);
   const [art, setArt] = useState<Artplayer | null>(null);
   const [subtitleSettingsHost, setSubtitleSettingsHost] = useState<HTMLElement | null>(null);
   const [subtitleSettingsOpen, setSubtitleSettingsOpen] = useState(false);
@@ -301,12 +309,12 @@ function MediaPlayer({
   const setSubtitleBold = useSettingsStore((s) => s.setSubtitleBold);
   const setSubtitleOutline = useSettingsStore((s) => s.setSubtitleOutline);
   // Latest callbacks without re-creating the player instance
-  const callbacks = useRef({ onEnded, onFatal });
-  callbacks.current = { onEnded, onFatal };
+  const callbacks = useRef({ onEnded, onFatal, autoplayNext, hasNextEpisode });
+  callbacks.current = { onEnded, onFatal, autoplayNext, hasNextEpisode };
   // Subtitles/poster are read when the player is created; a background
   // provider merge replacing the array must not rebuild a playing player.
-  const latest = useRef({ subtitles, poster });
-  latest.current = { subtitles, poster };
+  const latest = useRef({ subtitles, poster, source });
+  latest.current = { subtitles, poster, source };
   const skips = useIntroSkip(animeId, episodeNumber);
 
   useEffect(() => {
@@ -338,13 +346,10 @@ function MediaPlayer({
     // component unmounted while subtitles were downloading, the stale init
     // must not create a player (it would leak, and could overwrite the new one).
     let cancelled = false;
-    let hls: Hls | null = null;
     let instance: Artplayer | null = null;
     let subBlobUrl: string | null = null;
-    let failed = false;
     // AniList progress should update when a viewer reaches 80% of an episode,
     // not only when the media emits its ended event.
-    let progressCommitted = false;
     // Accumulate small forward-playback deltas and sync them incrementally.
     // The database stores progress across sessions and deduplicates each batch.
     let lastObservedTime: number | null = null;
@@ -366,8 +371,8 @@ function MediaPlayer({
     const disposers: (() => void)[] = [];
 
     const fail = () => {
-      if (failed || cancelled) return;
-      failed = true;
+      if (failedRef.current || cancelled || switchingRef.current) return;
+      failedRef.current = true;
       callbacks.current.onFatal();
     };
 
@@ -459,15 +464,18 @@ function MediaPlayer({
             // The hosted gateway already rewrites master/nested playlists and
             // signs every child resource. Use it first; keep the local proxy as
             // a migration fallback for streams not yet accepted by the gateway.
-            const finalUrl = source.gatewayUrl
-              ? resolveApiUrl(source.gatewayUrl)
-              : proxy.m3u8(url, source.referer ?? '');
+            const activeSource = latest.current.source;
+            const finalUrl = activeSource.gatewayUrl
+              ? resolveApiUrl(activeSource.gatewayUrl)
+              : proxy.m3u8(url, activeSource.referer ?? '');
             if (Hls.isSupported()) {
-              hls = new Hls({ maxBufferLength: 30, enableWorker: true });
-              hls.loadSource(finalUrl);
-              hls.attachMedia(video);
-              hls.on(Hls.Events.ERROR, (_e, data) => {
-                if (data?.fatal) fail();
+              hlsRef.current?.destroy();
+              const nextHls = new Hls({ maxBufferLength: 30, enableWorker: true });
+              hlsRef.current = nextHls;
+              nextHls.loadSource(finalUrl);
+              nextHls.attachMedia(video);
+              nextHls.on(Hls.Events.ERROR, (_e, data) => {
+                if (data?.fatal && hlsRef.current === nextHls) fail();
               });
             } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
               video.src = finalUrl;
@@ -583,14 +591,25 @@ function MediaPlayer({
       disposers.push(() => player.video.removeEventListener('error', fail));
 
       const onVideoEnded = () => {
+        if (switchingRef.current) return;
         // Episode finished: make sure the final position is on AniList even
         // when autoplay is off (the next episode's onMeta would cover it
         // otherwise, but only if the user clicks through).
-        pushProgress(Number(animeId), episodeNumber, peekAnimeInfo(animeId)?.isAdult);
-        if (autoplayNext && hasNextEpisode) callbacks.current.onEnded();
+        pushProgress(Number(currentEpisodeRef.current.animeId), currentEpisodeRef.current.episodeNumber, peekAnimeInfo(currentEpisodeRef.current.animeId)?.isAdult);
+        if (callbacks.current.autoplayNext && callbacks.current.hasNextEpisode) callbacks.current.onEnded();
       };
       player.on('video:ended', onVideoEnded);
       disposers.push(() => player.off('video:ended', onVideoEnded));
+
+      // A URL switch reuses this player instance for the next episode.
+      const onRestart = () => {
+        failedRef.current = false;
+        progressCommittedRef.current = false;
+        lastObservedTime = null;
+        pendingWatchedSeconds = 0;
+      };
+      player.on('restart', onRestart);
+      disposers.push(() => player.off('restart', onRestart));
 
       // remember fullscreen across sessions. Webviews reject programmatic
       // fullscreen without a user gesture, so restore on the first
@@ -601,8 +620,21 @@ function MediaPlayer({
       player.on('fullscreen', onFullscreenChange);
       disposers.push(() => player.off('fullscreen', onFullscreenChange));
 
+      // Choosing PiP overrides a remembered fullscreen state. Without this,
+      // the next player instance can unexpectedly force the app fullscreen.
+      const onEnterPictureInPicture = () => {
+        useSettingsStore.getState().setLastFullscreen(false);
+      };
+      player.video.addEventListener('enterpictureinpicture', onEnterPictureInPicture);
+      disposers.push(() => player.video.removeEventListener('enterpictureinpicture', onEnterPictureInPicture));
+
       const tryRestoreFullscreen = () => {
         const s = useSettingsStore.getState();
+        if (document.pictureInPictureElement === player.video) {
+          player.off('video:play', tryRestoreFullscreen);
+          player.off('click', tryRestoreFullscreen);
+          return;
+        }
         if (s.rememberFullscreen && s.lastFullscreen) {
           try {
             player.fullscreen = true;
@@ -652,7 +684,7 @@ function MediaPlayer({
         if (!d || Number.isNaN(d)) return;
         useHistoryStore
           .getState()
-          .updatePosition(Number(animeId), episodeNumber, player.currentTime, d);
+          .updatePosition(Number(currentEpisodeRef.current.animeId), currentEpisodeRef.current.episodeNumber, player.currentTime, d);
       };
       const syncPlaybackProgress = () => {
         const duration = player.duration;
@@ -665,8 +697,8 @@ function MediaPlayer({
           pendingProgressBatch = {
             clientEventId: createPlaybackUuid(),
             sessionId: playbackSessionId,
-            animeId: Number(animeId),
-            episodeNumber,
+            animeId: Number(currentEpisodeRef.current.animeId),
+            episodeNumber: currentEpisodeRef.current.episodeNumber,
             positionSeconds: Math.max(0, Math.min(Math.floor(player.currentTime), Math.floor(duration))),
             watchedSecondsDelta: delta,
             episodeDurationSeconds: Math.round(duration),
@@ -695,8 +727,10 @@ function MediaPlayer({
           });
       };
       flushPlaybackProgress = syncPlaybackProgress;
+      flushPlaybackProgressRef.current = syncPlaybackProgress;
 
       const onTime = () => {
+        if (switchingRef.current) return;
         const currentTime = player.currentTime;
         if (lastObservedTime !== null) {
           pendingWatchedSeconds += getForwardPlaybackDelta(
@@ -713,22 +747,24 @@ function MediaPlayer({
 
         const duration = player.duration;
         if (
-          !progressCommitted &&
+          !progressCommittedRef.current &&
           !player.video.seeking &&
           Number.isFinite(duration) &&
           duration > 0 &&
           currentTime / duration >= 0.8
         ) {
-          progressCommitted = true;
-          pushProgress(Number(animeId), episodeNumber, peekAnimeInfo(animeId)?.isAdult);
+          progressCommittedRef.current = true;
+          pushProgress(Number(currentEpisodeRef.current.animeId), currentEpisodeRef.current.episodeNumber, peekAnimeInfo(currentEpisodeRef.current.animeId)?.isAdult);
         }
       };
       const onPlay = () => {
+        if (switchingRef.current) return;
         lastObservedTime = player.currentTime;
         // Retry a batch that may have failed just before the player was paused.
         syncPlaybackProgress();
       };
       const onStop = () => {
+        if (switchingRef.current) return;
         savePosition(true);
         lastObservedTime = null;
         syncPlaybackProgress();
@@ -762,10 +798,11 @@ function MediaPlayer({
     // init (React ignores a function returned from a promise).
     return () => {
       flushPlaybackProgress?.();
+      flushPlaybackProgressRef.current = null;
       cancelled = true;
       for (const dispose of disposers) dispose();
-      hls?.destroy();
-      hls = null;
+      hlsRef.current?.destroy();
+      hlsRef.current = null;
       // destroy(true) empties the container. destroy(false) only tagged the
       // old DOM with a CSS class and left it behind, so every source switch
       // stacked another dead player in the container.
@@ -776,7 +813,74 @@ function MediaPlayer({
       subBlobUrl = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source.url, source.gatewayUrl, source.referer, kind, animeId, episodeNumber]);
+  }, [kind]);
+
+  // Switch URLs on the existing ArtPlayer instance instead of replacing its
+  // video element. Native PiP is attached to that element, so it can continue
+  // showing the next episode in the same floating window.
+  useEffect(() => {
+    if (!art) return;
+    const nextKey = `${kind}|${source.url}|${source.gatewayUrl ?? ''}|${source.referer ?? ''}|${animeId}|${episodeNumber}`;
+    if (loadedSourceKeyRef.current === nextKey) return;
+    loadedSourceKeyRef.current = nextKey;
+    const switchSequence = ++switchSequenceRef.current;
+
+    flushPlaybackProgressRef.current?.();
+    const previousEpisode = currentEpisodeRef.current;
+    const nextEpisode = { animeId, episodeNumber };
+    const episodeChanged =
+      previousEpisode.animeId !== nextEpisode.animeId ||
+      previousEpisode.episodeNumber !== nextEpisode.episodeNumber;
+
+    const previousTime = art.currentTime;
+    const oldDuration = art.duration;
+    if (oldDuration > 0 && Number.isFinite(oldDuration)) {
+      useHistoryStore.getState().updatePosition(
+        Number(previousEpisode.animeId),
+        previousEpisode.episodeNumber,
+        art.currentTime,
+        oldDuration,
+      );
+    }
+
+    switchingRef.current = true;
+    failedRef.current = false;
+    progressCommittedRef.current = false;
+    hlsRef.current?.destroy();
+    hlsRef.current = null;
+    const nextUrl = source.gatewayUrl ? resolveApiUrl(source.gatewayUrl) : source.url;
+    void art.switchUrl(nextUrl).then(() => {
+      if (switchSequence !== switchSequenceRef.current) return;
+      currentEpisodeRef.current = nextEpisode;
+      switchingRef.current = false;
+      if (episodeChanged) {
+        const resumeEntry = useHistoryStore.getState().entries.find(
+          (entry) => entry.animeId === Number(animeId) && entry.episode === episodeNumber,
+        );
+        const resumeAt =
+          resumeEntry?.position != null &&
+          resumeEntry?.duration != null &&
+          resumeEntry.position > 15 &&
+          resumeEntry.position < resumeEntry.duration - 30
+            ? resumeEntry.position
+            : null;
+        if (resumeAt != null) art.currentTime = resumeAt;
+      } else {
+        art.currentTime = previousTime;
+      }
+      void art.video.play().catch(() => {
+        /* The WebView may still require a user gesture to resume playback. */
+      });
+    }).catch((error: unknown) => {
+      if (switchSequence !== switchSequenceRef.current) return;
+      switchingRef.current = false;
+      console.warn('[KitaWatch] Could not switch to the next stream URL:', error);
+      callbacks.current.onFatal();
+    });
+    return () => {
+      switchSequenceRef.current += 1;
+    };
+  }, [art, kind, source.url, source.gatewayUrl, source.referer, animeId, episodeNumber]);
 
   // Keep the styling operation in one place so it can be reapplied after
   // ArtPlayer switches subtitle tracks (switch() resets track styling).
