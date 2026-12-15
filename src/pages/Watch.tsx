@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, ChevronLeft, ChevronRight, Layers, LoaderCircle, RefreshCw } from 'lucide-react';
 import PageContainer from '@/components/layout/PageContainer';
 import VideoPlayer from '@/components/player/VideoPlayer';
@@ -36,6 +36,8 @@ interface WatchProps {
 
 export default function Watch({ id, episode }: WatchProps) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const miniPlayer = !/^\/watch\/[^/]+\/[^/]+\/?$/.test(location.pathname);
   const prefetchedNextRef = useRef<string | null>(null);
   const epNum = Number(episode) || 1;
   const autoplayNext = useSettingsStore((s) => s.autoplayNext);
@@ -368,7 +370,7 @@ export default function Watch({ id, episode }: WatchProps) {
   };
 
   return (
-    <PageContainer className="!space-y-5">
+    <PageContainer className={miniPlayer ? '!space-y-3 !p-3' : '!space-y-5'}>
       <div className="flex items-center gap-4">
         <Link
           to={`/anime/${id}`}
@@ -409,10 +411,10 @@ export default function Watch({ id, episode }: WatchProps) {
         </div>
       </div>
 
-      {info.data && <WatchStatusControl mediaId={Number(id)} />}
+      {!miniPlayer && info.data && <WatchStatusControl mediaId={Number(id)} />}
 
-      <div className="grid gap-5 xl:[container-type:inline-size] xl:grid-cols-[minmax(0,1fr)_20rem] xl:items-start">
-        <div className="min-w-0">
+      <div className={miniPlayer ? 'min-w-0' : 'grid gap-5 xl:[container-type:inline-size] xl:grid-cols-[minmax(0,1fr)_20rem] xl:items-start'}>
+        <div className="min-w-0 space-y-5">
         {/* Player (HTTP sources only; torrent fallback is temporarily disabled).
             Background merges re-trigger streams.reload() — with data already
             loaded that refresh must NOT unmount the player into a skeleton
@@ -502,10 +504,10 @@ export default function Watch({ id, episode }: WatchProps) {
             onRetry={refreshStreams}
           />
         )}
-        {info.data && (
+        {!miniPlayer && info.data && (
           <ProviderCheck animeId={id!} title={info.data.title} episode={epNum} />
         )}
-        {allSources.length > 0 && (
+        {!miniPlayer && allSources.length > 0 && (
           <section className="rounded-2xl bg-ink-900 p-4 ring-1 ring-white/5">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -550,7 +552,7 @@ export default function Watch({ id, episode }: WatchProps) {
           </section>
         )}
         </div>
-        <aside className="min-w-0 space-y-6">
+        {!miniPlayer && <aside className="min-w-0 space-y-6">
         {/* Episode strip — jump between episodes without going back to the
             detail page. Only AIRED episodes are listed (see latestAired), and
             long shows paginate in 100-episode blocks. */}
@@ -697,31 +699,35 @@ export default function Watch({ id, episode }: WatchProps) {
             )}
           </section>
         </div>
-        </aside>
+        </aside>}
       </div>
 
-      <div className="flex items-center justify-between">
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={epNum <= 1}
-          onClick={() => navigate(`/watch/${id}/${epNum - 1}`)}
-        >
-          <ChevronLeft className="h-4 w-4" /> Previous
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={!hasNext}
-          onClick={() => navigate(`/watch/${id}/${epNum + 1}`)}
-        >
-          Next <ChevronRight className="h-4 w-4" />
-        </Button>
-      </div>
+      {!miniPlayer && (
+        <>
+          <div className="flex items-center justify-between">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={epNum <= 1}
+              onClick={() => navigate(`/watch/${id}/${epNum - 1}`)}
+            >
+              <ChevronLeft className="h-4 w-4" /> Previous
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!hasNext}
+              onClick={() => navigate(`/watch/${id}/${epNum + 1}`)}
+            >
+              Next <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
 
-      <div className="max-w-md">
-        <Disclaimer />
-      </div>
+          <div className="max-w-md">
+            <Disclaimer />
+          </div>
+        </>
+      )}
     </PageContainer>
   );
 }

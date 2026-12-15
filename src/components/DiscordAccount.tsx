@@ -3,6 +3,7 @@ import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import {
   disconnectDiscord,
   discordIdentityFromUser,
+  getDiscordIdentity,
   startDiscordOAuth,
   type DiscordIdentity,
 } from '@/services/discordAuth';
@@ -13,6 +14,11 @@ export default function DiscordAccount() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [identity?.avatarUrl]);
 
   useEffect(() => {
     if (!supabase || !isSupabaseConfigured) {
@@ -21,22 +27,44 @@ export default function DiscordAccount() {
     }
 
     let active = true;
-    void supabase.auth.getSession().then(({ data, error }) => {
-      if (!active) return;
-      if (error) setNote(error.message);
-      setIdentity(data.session?.user ? discordIdentityFromUser(data.session.user) : null);
-      setLoading(false);
-    });
+    const refreshIdentity = async () => {
+      try {
+        const nextIdentity = await getDiscordIdentity();
+        if (active) setIdentity(nextIdentity);
+      } catch (error) {
+        if (active) setNote(error instanceof Error ? error.message : 'Could not refresh Discord profile.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    void refreshIdentity();
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!active) return;
       setIdentity(session?.user ? discordIdentityFromUser(session.user) : null);
       setNote('');
+      if (session) {
+        void getDiscordIdentity(session).then((nextIdentity) => {
+          if (active) setIdentity(nextIdentity);
+        }).catch(() => {
+          // Keep the cached identity visible if Discord cannot be reached.
+        });
+      }
     });
+
+    // Refresh when returning to KitaWatch after changing the Discord avatar.
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') void refreshIdentity();
+    };
+    window.addEventListener('focus', refreshIdentity);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
 
     return () => {
       active = false;
       subscription.unsubscribe();
+      window.removeEventListener('focus', refreshIdentity);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
     };
   }, []);
 
@@ -85,8 +113,13 @@ export default function DiscordAccount() {
         <p className="text-sm text-zinc-400">Checking Discord connection…</p>
       ) : identity ? (
         <div className="flex items-center gap-3">
-          {identity.avatarUrl ? (
-            <img src={identity.avatarUrl} alt="" className="h-10 w-10 rounded-full object-cover ring-2 ring-accent-500/40" />
+          {identity.avatarUrl && !avatarFailed ? (
+            <img
+              src={identity.avatarUrl}
+              alt=""
+              className="h-10 w-10 rounded-full object-cover ring-2 ring-accent-500/40"
+              onError={() => setAvatarFailed(true)}
+            />
           ) : (
             <span className="flex h-10 w-10 items-center justify-center rounded-full bg-accent-600 text-sm font-bold text-white">
               {identity.displayName.slice(0, 2).toUpperCase()}

@@ -16,6 +16,7 @@ query ($userName: String!, $type: MediaType) {
   MediaListCollection(userName: $userName, type: $type, status_in: [CURRENT, PLANNING, COMPLETED, DROPPED, PAUSED, REPEATING]) {
     lists {
       name
+      status
       entries {
         mediaId
         status
@@ -63,7 +64,37 @@ export interface AniListEntry {
 
 export interface AniListList {
   name: string;
+  /** AniList status group, when this is one of its six default lists. */
+  status?: string | null;
   entries: AniListEntry[];
+}
+
+const DEFAULT_STATUS_LISTS = [
+  { status: 'CURRENT', name: 'Watching' },
+  { status: 'PLANNING', name: 'Planning' },
+  { status: 'COMPLETED', name: 'Completed' },
+  { status: 'DROPPED', name: 'Dropped' },
+  { status: 'PAUSED', name: 'Paused' },
+  { status: 'REPEATING', name: 'Repeating' },
+] as const;
+
+/** Ensure every default status group exists locally, even when the API omits an empty group. */
+export function includeEmptyStatusLists(lists: AniListList[]): AniListList[] {
+  const presentStatuses = new Set(lists.map((list) => list.status).filter(Boolean));
+  return [
+    ...lists,
+    ...DEFAULT_STATUS_LISTS
+      .filter(({ status }) => !presentStatuses.has(status))
+      .map(({ status, name }) => ({ status, name, entries: [] })),
+  ];
+}
+
+/** Find entries that moved to a different default AniList status group. */
+export function movedMediaIds(list: AniListList, lists: AniListList[]): number[] {
+  if (!list.status) return [];
+  return lists
+    .filter((other) => other.status && other.status !== list.status)
+    .flatMap((other) => other.entries.map((entry) => entry.mediaId));
 }
 
 interface GqlResponse<T> {

@@ -2,7 +2,13 @@ import { useState, useEffect, useRef } from 'react';
 import { useAnimeStore } from '@/stores/animeStore';
 import { Bell, ListPlus, ExternalLink, Tv } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
-import { importUserLists, entryToAnimeSummary, type AniListList } from '@/services/anilistSync';
+import {
+  importUserLists,
+  entryToAnimeSummary,
+  includeEmptyStatusLists,
+  movedMediaIds,
+  type AniListList,
+} from '@/services/anilistSync';
 
 /** localStorage key: timestamp of last successful import — prevents
  *  re-importing (and re-creating lists) on every cold start. */
@@ -13,7 +19,7 @@ const AUTO_IMPORT_INTERVAL = 6 * 60 * 60 * 1000;
 export default function UpdatesPanel() {
   const { accessToken, viewer } = useAuthStore();
   const createList = useAnimeStore((s) => s.createList);
-  const upsertToList = useAnimeStore((s) => s.upsertToList);
+  const reconcileListContents = useAnimeStore((s) => s.reconcileListContents);
   const [lists, setLists] = useState<AniListList[]>([]);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
@@ -26,38 +32,40 @@ export default function UpdatesPanel() {
     setLoading(true);
     setMessage('Importing lists...');
     try {
-      const imported = await importUserLists(accessToken, viewer.name);
-      setLists(imported);
+      // Reconcile default status membership instead of only adding entries.
+      // Empty groups let us detect moves even when the previous list is now empty.
+      const remoteLists = await importUserLists(accessToken, viewer.name);
+      const imported = includeEmptyStatusLists(remoteLists);
+      setLists(remoteLists);
 
-      // upsertToList handles dedup AND upgrades placeholder entries that
-      // previous imports left behind (same id → data replaced with real
-      // title/cover). Import ALL statuses including COMPLETED.
-      let added = 0;
+      let synced = 0;
       let skippedNoMedia = 0;
       for (const list of imported) {
         const listId = createList(list.name);
-        for (const entry of list.entries) {
+        const anime = list.entries.flatMap((entry) => {
           // Skip entries where AniList returned no media data — these are
           // deleted/private entries that would show as broken placeholders.
           if (!entry.media) {
             skippedNoMedia++;
-            continue;
+            return [];
           }
-          const anime = entryToAnimeSummary(entry);
-          upsertToList(listId, anime);
-          added++;
-        }
+          return [entryToAnimeSummary(entry)];
+        });
+        // Remove entries that moved to another default status (e.g. CURRENT
+        // → COMPLETED), but keep local-only entries that AniList doesn't know
+        // about. Custom-list membership is also left intact.
+        reconcileListContents(listId, anime, movedMediaIds(list, imported));
+        synced += anime.length;
       }
       if (skippedNoMedia > 0) {
         console.warn(`[kitawatch] import: skipped ${skippedNoMedia} entries with no media data`);
       }
 
       localStorage.setItem(LAST_IMPORT_KEY, String(Date.now()));
-      const total = imported.reduce((s, l) => s + l.entries.length, 0);
       setMessage(
         isAuto
-          ? `Auto-imported ${total} entries (${added} new).`
-          : `Imported ${total} entries (${added} new).`,
+          ? `Auto-imported ${synced} entries across ${imported.length} lists.`
+          : `Imported ${synced} entries across ${imported.length} lists.`,
       );
     } catch (e) {
       setMessage(e instanceof Error ? e.message : 'Import failed');
