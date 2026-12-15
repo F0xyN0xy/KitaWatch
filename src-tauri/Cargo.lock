@@ -2118,7 +2118,7 @@ dependencies = [
 
 [[package]]
 name = "kitawatch"
-version = "4.3.1"
+version = "4.3.2"
 dependencies = [
  "discord-rich-presence",
  "dotenvy",
