@@ -32,6 +32,12 @@ interface AnimeState {
   /** Add or UPDATE an entry: if the anime id already exists in the list its
    *  data is replaced (upgrades placeholder entries to real metadata). */
   upsertToList: (listId: string, anime: AnimeSummary) => void;
+  /** Reconcile an imported list while preserving local-only entries. */
+  reconcileListContents: (
+    listId: string,
+    anime: AnimeSummary[],
+    removeIds?: number[],
+  ) => void;
   removeFromList: (listId: string, animeId: number) => void;
   isInList: (listId: string, animeId: number) => boolean;
 }
@@ -143,6 +149,22 @@ export const useAnimeStore = create<AnimeState>()(
             return { ...l, anime: next };
           }),
         })),
+      reconcileListContents: (listId, anime, removeIds = []) =>
+        set((s) => {
+          const incoming = new Map(
+            anime.filter((entry) => entry.isAdult !== true).map((entry) => [entry.id, entry]),
+          );
+          const removed = new Set(removeIds);
+          return {
+            customLists: s.customLists.map((list) => {
+              if (list.id !== listId) return list;
+              const preserved = list.anime.filter(
+                (entry) => !removed.has(entry.id) && !incoming.has(entry.id),
+              );
+              return { ...list, anime: [...incoming.values(), ...preserved] };
+            }),
+          };
+        }),
       removeFromList: (listId, animeId) =>
         set((s) => ({
           customLists: s.customLists.map((l) =>

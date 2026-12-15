@@ -14,6 +14,7 @@ import Button from '@/components/ui/Button';
 import HCaptchaWidget from '@/components/HCaptchaWidget';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { ensureGuestSession } from '@/services/guestSession';
+import { getDiscordIdentity } from '@/services/discordAuth';
 
 type LeaderboardPeriod = 'weekly' | 'monthly' | 'all_time';
 type LeaderboardMetric = 'episodes' | 'watch_time';
@@ -49,8 +50,21 @@ function formatWatchTime(seconds: number) {
 }
 
 function Avatar({ name, url }: { name: string; url: string | null }) {
-  if (url) {
-    return <img src={url} alt="" className="h-10 w-10 rounded-full bg-ink-700 object-cover" />;
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [url]);
+
+  if (url && !failed) {
+    return (
+      <img
+        src={url}
+        alt=""
+        onError={() => setFailed(true)}
+        className="h-10 w-10 rounded-full bg-ink-700 object-cover"
+      />
+    );
   }
 
   return (
@@ -105,28 +119,42 @@ export default function Leaderboard() {
       const user = authData.user;
       setUserId(user.id);
       setIsAnonymous(Boolean(user.is_anonymous));
-
-      const [{ data: profile, error: readProfileError }, { data: ranking, error: rankingError }] =
-        await Promise.all([
-          supabase
-            .from('profiles')
-            .select('display_name, leaderboard_visible')
-            .eq('id', user.id)
-            .maybeSingle(),
-          supabase.rpc('get_leaderboard', { p_period: period, p_limit: 50, p_metric: metric }),
-        ]);
+      // The leaderboard RPC returns the avatar saved when the profile was
+      // created. Fetch the live Discord profile alongside the database reads
+      // so an unavailable provider never delays the leaderboard.
+      const [profileResult, rankingResult, discordIdentity] = await Promise.all([
+        supabase
+          .from('profiles')
+          .select('display_name, leaderboard_visible')
+          .eq('id', user.id)
+          .maybeSingle(),
+        supabase.rpc('get_leaderboard', { p_period: period, p_limit: 50, p_metric: metric }),
+        getDiscordIdentity().catch(() => null),
+      ]);
+      const { data: profile, error: readProfileError } = profileResult;
+      const { data: ranking, error: rankingError } = rankingResult;
+      const liveDiscordIdentity =
+        discordIdentity?.id === user.id ? discordIdentity : null;
 
       if (readProfileError) throw readProfileError;
       if (rankingError) throw rankingError;
 
       if (profile) {
-        setDisplayName(profile.display_name || 'KitaWatch user');
+        setDisplayName(liveDiscordIdentity?.displayName || profile.display_name || 'KitaWatch user');
         setLeaderboardVisible(Boolean(profile.leaderboard_visible));
       } else {
         setProfileError('Your profile is still being created. Refresh in a moment to manage leaderboard visibility.');
       }
 
-      setEntries((ranking ?? []) as LeaderboardEntry[]);
+      setEntries(((ranking ?? []) as LeaderboardEntry[]).map((entry) =>
+        entry.user_id === user.id && liveDiscordIdentity
+          ? {
+              ...entry,
+              display_name: liveDiscordIdentity.displayName,
+              avatar_url: liveDiscordIdentity.avatarUrl,
+            }
+          : entry,
+      ));
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Something went wrong while loading the leaderboard.');
     } finally {

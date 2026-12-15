@@ -10,6 +10,8 @@ interface ApiState<T> {
 interface Options {
   /** Auto-retry count for transient failures (sidecars boot slowly). */
   retries?: number;
+  /** Clear stale data when request identity changes; reloads keep current data. */
+  clearOnChange?: boolean;
 }
 
 /** Generic data-fetching hook with loading / error / retry states. */
@@ -19,6 +21,7 @@ export function useApi<T>(fn: () => Promise<T>, deps: unknown[], opts?: Options)
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const attempts = useRef(0);
+  const previousDeps = useRef<unknown[] | null>(null);
 
   const reload = useCallback(() => {
     attempts.current = 0;
@@ -28,6 +31,12 @@ export function useApi<T>(fn: () => Promise<T>, deps: unknown[], opts?: Options)
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const depsChanged = previousDeps.current !== null && (
+      previousDeps.current.length !== deps.length ||
+      deps.some((value, index) => !Object.is(value, previousDeps.current?.[index]))
+    );
+    if (opts?.clearOnChange && depsChanged) setData(null);
+    previousDeps.current = [...deps];
     setLoading(true);
     setError(null);
 
