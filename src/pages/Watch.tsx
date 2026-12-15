@@ -43,7 +43,7 @@ export default function Watch({ id, episode }: WatchProps) {
   const preferredSubProvider = useSettingsStore((s) => s.preferredSubProvider);
   const preferredDubProvider = useSettingsStore((s) => s.preferredDubProvider);
 
-  const info = useApi(() => fetchInfo(id), [id]);
+  const info = useApi(() => fetchInfo(id), [id], { clearOnChange: true });
   // Episode strip: AniList's official count, capped at the latest AIRED
   // episode for ongoing shows (nextAiringEpisode = next unaired ep). Without
   // the cap, clicking a not-yet-aired episode sent providers hunting for
@@ -100,6 +100,7 @@ export default function Watch({ id, episode }: WatchProps) {
         ? resolveStreams(id!, epNum, audio, info.data?.title, info.data?.isAdult)
         : Promise.resolve({ streams: [], errors: [], unavailable: !infoLoaded ? undefined : true }),
     [id, epNum, audio, info.data?.title, info.data?.isAdult, epAired, infoLoaded],
+    { clearOnChange: true },
   );
 
   // Probe verdicts mutate the cached source objects. A revision forces React
@@ -172,6 +173,9 @@ export default function Watch({ id, episode }: WatchProps) {
     setFailedKeys(new Set());
     setTorrent(null);
   }, [resetKey, lastResetKey]);
+  // Prevent a previous episode's cached source list from remaining playable
+  // during the first render after the route changes.
+  const episodeTransitioning = lastResetKey !== resetKey;
 
   // Record the visit as soon as the anime info is known — NOT gated on
   // sources resolving. The player saves its position into this entry; if
@@ -213,7 +217,7 @@ export default function Watch({ id, episode }: WatchProps) {
 
   const httpPlayer = activeSource && (
     <VideoPlayer
-      key={sourceKey(activeSource)}
+      key={`${resetKey}|${sourceKey(activeSource)}`}
       source={activeSource}
       animeId={id!}
       episodeNumber={epNum}
@@ -239,7 +243,7 @@ export default function Watch({ id, episode }: WatchProps) {
 
   const torrentPlayer = torrentSource && (
     <VideoPlayer
-      key={`torrent-${torrentSource.url}`}
+      key={`torrent-${resetKey}-${torrentSource.url}`}
       source={torrentSource}
       animeId={id!}
       episodeNumber={epNum}
@@ -383,7 +387,7 @@ export default function Watch({ id, episode }: WatchProps) {
           Background merges re-trigger streams.reload() — with data already
           loaded that refresh must NOT unmount the player into a skeleton
           (the "Anivexa erased my source" flash). Skeleton only pre-data. */}
-      {info.loading || (!infoLoaded && !info.error) || (streams.loading && allSources.length === 0) ? (
+      {episodeTransitioning || info.loading || (!infoLoaded && !info.error) || (streams.loading && allSources.length === 0) ? (
         <div
           className="flex aspect-video flex-col items-center justify-center gap-3 rounded-2xl bg-ink-900 text-zinc-400 ring-1 ring-white/5"
           role="status"
@@ -404,7 +408,13 @@ export default function Watch({ id, episode }: WatchProps) {
       ) : torrentSource ? (
         torrentPlayer
       ) : allSources.length === 0 ? (
-        streams.data ? (
+        streams.error ? (
+          <ErrorState
+            title="Couldn't load playable sources"
+            message={streams.error}
+            onRetry={refreshStreams}
+          />
+        ) : streams.data ? (
           <ErrorState
             title={
               streams.data.errors.some((e) =>

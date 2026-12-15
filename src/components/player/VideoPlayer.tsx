@@ -778,20 +778,27 @@ function MediaPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source.url, source.gatewayUrl, source.referer, kind, animeId, episodeNumber]);
 
+  // Keep the styling operation in one place so it can be reapplied after
+  // ArtPlayer switches subtitle tracks (switch() resets track styling).
+  const applySubtitleAppearance = (player: Artplayer) => {
+    const settings = useSettingsStore.getState();
+    player.subtitle.show = settings.subtitleEnabled;
+    player.subtitle.style({
+      color: settings.subtitleColor,
+      fontSize: `${settings.subtitleFontSize}px`,
+      fontFamily: settings.subtitleFontFamily,
+      fontWeight: settings.subtitleBold ? 'bold' : 'normal',
+      textShadow: settings.subtitleOutline
+        ? '-1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 0 5px #000'
+        : '0 0 5px #000',
+    });
+  };
+
   // Apply persisted subtitle visibility and appearance without recreating the player.
   useEffect(() => {
     if (!art) return;
     try {
-      art.subtitle.show = subtitleEnabled;
-      art.subtitle.style({
-        color: subtitleColor,
-        fontSize: `${subtitleFontSize}px`,
-        fontFamily: subtitleFontFamily,
-        fontWeight: subtitleBold ? 'bold' : 'normal',
-        textShadow: subtitleOutline
-          ? '-1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 0 5px #000'
-          : '0 0 5px #000',
-      });
+      applySubtitleAppearance(art);
     } catch {
       setSubtitleNotice('Subtitle styling is unavailable for this stream.');
     }
@@ -832,7 +839,9 @@ function MediaPlayer({
             name: track.lang || `Subtitle ${selectedSubtitleIndex + 1}`,
             escape: false,
           });
-          art.subtitle.show = useSettingsStore.getState().subtitleEnabled;
+          // ArtPlayer resets subtitle CSS when a new track is switched in.
+          // Reapply the latest persisted settings after every track change.
+          applySubtitleAppearance(art);
           setSubtitleNotice('');
           return;
         } catch {
