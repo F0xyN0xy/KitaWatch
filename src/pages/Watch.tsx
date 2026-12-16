@@ -15,6 +15,7 @@ import { fetchAnimeInfo } from '@/services/info';
 import { anilist } from '@/services/anilist';
 import { api } from '@/services/api';
 import { useApi } from '@/hooks/useApi';
+import { useEpisodeMetadata } from '@/hooks/useEpisodeMetadata';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useHistoryStore } from '@/stores/historyStore';
 import { useAnimeStore } from '@/stores/animeStore';
@@ -90,11 +91,7 @@ export default function Watch({ id, episode }: WatchProps) {
   // Load MAL titles for the visible 100-episode block. Provider metadata is
   // cached separately, so changing blocks doesn't repeat the provider request.
   const metadataEpisode = blockEpisodes[0] ?? epNum;
-  const episodeMetadata = useApi(
-    () => api.episodes(id, metadataEpisode),
-    [id, metadataEpisode],
-    { retries: 1 },
-  );
+  const episodeMetadata = useEpisodeMetadata(Number(id) || 0, metadataEpisode);
   const episodeByNumber = new Map(
     (episodeMetadata.data ?? []).map((item) => [item.number, item] as const),
   );
@@ -207,11 +204,12 @@ export default function Watch({ id, episode }: WatchProps) {
     source: StreamSource;
     animeId: string;
     episode: number;
+    audio: 'sub' | 'dub';
   } | null>(null);
   useEffect(() => {
     if (episodeTransitioning || !streams.data || !activeSource) return;
-    setPlayerSelection({ source: activeSource, animeId: id!, episode: epNum });
-  }, [episodeTransitioning, streams.data, activeSource, id, epNum]);
+    setPlayerSelection({ source: activeSource, animeId: id!, episode: epNum, audio });
+  }, [episodeTransitioning, streams.data, activeSource, id, epNum, audio]);
 
   // Record the visit as soon as the anime info is known — NOT gated on
   // sources resolving. The player saves its position into this entry; if
@@ -274,11 +272,13 @@ export default function Watch({ id, episode }: WatchProps) {
     <VideoPlayer
       source={playerSelection.source}
       animeId={playerSelection.animeId}
+      audio={audio}
       episodeNumber={playerSelection.episode}
       hasNextEpisode={playerHasNext}
       autoplayNext={autoplayNext}
       subtitles={playerSelection.source.subtitles}
       poster={info.data?.banner ?? info.data?.cover}
+      compact={miniPlayer}
       onFatal={() => failActive(playerSelection.source)}
       onEnded={() => navigate(`/watch/${playerSelection.animeId}/${playerSelection.episode + 1}`)}
     />
@@ -371,17 +371,19 @@ export default function Watch({ id, episode }: WatchProps) {
 
   return (
     <PageContainer className={miniPlayer ? '!space-y-3 !p-3' : '!space-y-5'}>
-      <div className="flex items-center gap-4">
-        <Link
-          to={`/anime/${id}`}
-          className="flex items-center gap-1.5 text-sm text-zinc-400 transition hover:text-white"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back
-        </Link>
+      <div className={`flex items-center ${miniPlayer ? 'gap-2' : 'gap-4'}`}>
+        {!miniPlayer && (
+          <Link
+            to={`/anime/${id}`}
+            className="flex items-center gap-1.5 text-sm text-zinc-400 transition hover:text-white"
+          >
+            <ArrowLeft className="h-4 w-4" /> Back
+          </Link>
+        )}
         {info.loading ? (
-          <Skeleton className="h-6 w-64" />
+          <Skeleton className={miniPlayer ? 'h-4 w-40' : 'h-6 w-64'} />
         ) : (
-          <p className="min-w-0 truncate text-sm text-zinc-300">
+          <p className={`min-w-0 truncate ${miniPlayer ? 'text-xs text-zinc-300' : 'text-sm text-zinc-300'}`}>
             {info.data ? (
               <Link to={`/anime/${id}`} className="font-semibold text-white hover:underline">
                 {info.data.title}
@@ -391,7 +393,7 @@ export default function Watch({ id, episode }: WatchProps) {
             )}
             <span className="mx-2 text-zinc-600">·</span>
             Episode {epNum}
-            {episodeByNumber.get(epNum)?.title && (
+            {!miniPlayer && episodeByNumber.get(epNum)?.title && (
               <span className="text-zinc-400"> — {episodeByNumber.get(epNum)?.title}</span>
             )}
           </p>
@@ -401,7 +403,7 @@ export default function Watch({ id, episode }: WatchProps) {
             <button
               key={a}
               onClick={() => setAudio(a)}
-              className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+              className={`rounded-md ${miniPlayer ? 'px-2 py-0.5 text-[10px]' : 'px-3 py-1 text-xs'} font-medium transition ${
                 audio === a ? 'bg-accent-600 text-white' : 'text-zinc-400 hover:text-white'
               }`}
             >
@@ -419,21 +421,21 @@ export default function Watch({ id, episode }: WatchProps) {
             Background merges re-trigger streams.reload() — with data already
             loaded that refresh must NOT unmount the player into a skeleton
             (the "Anivexa erased my source" flash). Skeleton only pre-data. */}
-        {playerSelection?.animeId === id ? (
+        {playerSelection?.animeId === id && playerSelection.audio === audio ? (
           <div className="relative">
             {httpPlayer}
             {playerSelection.episode !== epNum && (
               <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 rounded-xl bg-black/80 text-zinc-300" role="status" aria-live="polite">
                 {streams.error && !streams.loading ? (
                   <ErrorState
-                    title="Couldn't load the next episode"
+                    title={audio === 'dub' ? "Couldn't load the dubbed episode" : "Couldn't load the subtitled episode"}
                     message={streams.error}
                     onRetry={refreshStreams}
                   />
                 ) : !streams.loading && streams.data && !activeSource ? (
                   <ErrorState
-                    title={streams.data.unavailable ? "Episode unavailable" : "No playable stream found"}
-                    message={streams.data.errors.join(" · ") || "No playable source remains for this episode."}
+                    title={streams.data.unavailable ? "Episode unavailable" : `No playable ${audio.toUpperCase()} stream found`}
+                    message={streams.data.errors.join(" · ") || `No playable ${audio.toUpperCase()} source was returned for this episode.`}
                     details={streams.data.errors}
                     onRetry={refreshStreams}
                   />
@@ -454,8 +456,8 @@ export default function Watch({ id, episode }: WatchProps) {
             aria-live="polite"
           >
             <LoaderCircle className="h-7 w-7 animate-spin text-accent-400" />
-            <p className="text-sm">Finding a playable stream…</p>
-            <p className="text-xs text-zinc-600">Checking available providers for episode {epNum}</p>
+            <p className="text-sm">Finding a {audio === 'dub' ? 'dubbed' : 'subtitled'} stream…</p>
+            <p className="text-xs text-zinc-600">Checking available {audio.toUpperCase()} sources for episode {epNum}</p>
           </div>
         ) : info.error ? (
           <ErrorState

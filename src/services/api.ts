@@ -1,5 +1,7 @@
 import { useSettingsStore } from '@/stores/settingsStore';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { mapAnime } from '@/services/anivexa';
+import { getActiveProxyBaseUrl } from '@/services/nativePlaybackProxy';
 import type {
   AnimeInfo,
   AnimeSummary,
@@ -9,6 +11,8 @@ import type {
   FilterSort,
   Paged,
   ProviderStatus,
+  PlaybackGatewayStatus,
+  WatchProviderStatus,
   SpotlightAnime,
   StreamSource,
   SubtitleTrack,
@@ -40,7 +44,36 @@ interface UnifiedWatchResponse {
   subtitles?: SubtitleTrack[];
   errors?: string[];
   providers?: Record<string, unknown>;
+  providerMetadata?: Record<string, unknown>;
+  playbackGateway?: { enabled?: boolean; availableStreams?: number };
   durationMs?: number;
+}
+
+interface SubtitleSearchResult {
+  fileId: number;
+  language: string;
+  release: string;
+  fileName: string;
+  downloadCount: number;
+  ratings: number;
+  trusted: boolean;
+  hearingImpaired: boolean;
+  aiTranslated: boolean;
+  machineTranslated: boolean;
+  fps?: number | null;
+  episodeMatch: boolean;
+  score: number;
+  source: string;
+}
+
+interface SubtitleSearchResponse {
+  provider: string;
+  title: string;
+  episode: number;
+  languages: string[];
+  audio: AudioType;
+  results: SubtitleSearchResult[];
+  total: number;
 }
 
 export class ApiError extends Error {
@@ -310,9 +343,10 @@ function providerEpisodesFor(id: number): Promise<EpisodeSummary[]> {
   if (cached) return cached;
   const pending = request<unknown>(`/episodes/unified/${id}`)
     .then(adaptEpisodes)
-    .catch((error) => {
+    .finally(() => {
+      // This map is for in-flight request deduplication, not a permanent cache.
+      // Durable episode results are handled by episodeMetadata.ts.
       providerEpisodeCache.delete(id);
-      throw error;
     });
   providerEpisodeCache.set(id, pending);
   return pending;
@@ -345,10 +379,10 @@ async function fetchJikanEpisodePage(malId: number, page: number): Promise<Episo
     } finally {
       clearTimeout(timer);
     }
-  })().catch((error) => {
-    // Only cache successful responses so temporary rate limits/outages can recover.
+  })().finally(() => {
+    // Keep only concurrent requests here; persistent results live in the
+    // bounded episode metadata cache.
     jikanEpisodePageCache.delete(key);
-    throw error;
   });
 
   jikanEpisodePageCache.set(key, pending);
@@ -420,7 +454,7 @@ async function loadEpisodes(id: number, episode: number): Promise<EpisodeSummary
   return [...byNumber.values()].sort((left, right) => left.number - right.number);
 }
 
-/** Kuhi API v3 client. Base URL configurable in Settings. */
+/** KitaWatch unified API client: Kuhi catalogue plus hosted Anivexa adapters. */
 export const api = {
   // Search & discovery
   search: (query: string, page = 1, perPage = 24) =>
@@ -490,7 +524,9 @@ export const api = {
 
   // Details
   info: async (id: number | string): Promise<AnimeInfo> => {
-    const raw = await request<Raw>(`/anime/info/${id}`);
+    const raw = isTauri()
+      ? await invoke<Raw>('kitawatch_anime_info', { id: Number(id) })
+      : await request<Raw>(`/anime/info/${id}`);
     const anime = normalizeAnime(raw);
     if (anime.isAdult) throw new Error('This title is not available in KitaWatch.');
     return {
@@ -504,6 +540,14 @@ export const api = {
     pagedAnime(`/anime/anime/${id}/recommendations`, { page }),
   episodes: (id: number | string, episode = 1) =>
     loadEpisodes(Number(id), Math.max(1, Number(episode) || 1)),
+
+  /** Search external subtitles without exposing the OpenSubtitles key to clients. */
+  searchSubtitles: (anilistId: number | string, episode: number, audio: AudioType = 'sub') =>
+    request<SubtitleSearchResponse>(
+      '/subtitles/search',
+      { anilist_id: Number(anilistId), episode, audio, limit: 40 },
+      10_000,
+    ),
 
   // Streaming
   extract: (query: number | string, episode: number, audio: AudioType = 'sub') =>
@@ -523,21 +567,42 @@ export const api = {
       { audio, include_anivexa: includeAnivexa },
       WATCH_TIMEOUT_MS,
     ),
+  /** Episode-catalogue adapter configuration (Kuhi + Anivexa). */
   providersStatus: () => request<ProviderStatus>('/providers/unified/status'),
+  /** Playback discovery adapter configuration (Kuhi + Anivexa). */
+  watchProvidersStatus: () => request<WatchProviderStatus>('/providers/watch/status'),
+  /** Hosted Anivexa service health, reported by its dedicated health endpoint. */
+  anivexaHealthStatus: () => request<{ status: string; providerCount: number }>('/providers/watch/anivexa-health'),
+  /** Hosted signed HLS/media/subtitle relay configuration. */
+  playbackGatewayStatus: () => request<PlaybackGatewayStatus>('/playback/status'),
 };
 
 /**
- * Playback proxy helpers intentionally target the local sidecar.
- * The hosted metadata API does not expose equivalent HLS playlist/segment
- * rewriting or generic CORS-relay routes, so these must remain local until
- * a compatible hosted replacement is implemented and tested.
+ * Local proxy helpers remain as a controlled fallback for sources that do
+ * not receive a signed hosted gatewayUrl (for example unsupported hosts or
+ * older API deployments). The player prefers gatewayUrl whenever available.
+ * Remove this fallback only after hosted gateway coverage and playback tests
+ * have been confirmed across supported providers.
  */
 export const proxy = {
-  m3u8: (url: string, referer = '') =>
-    `${useSettingsStore.getState().proxyBaseUrl}/proxy_m3u8?url=${encodeURIComponent(url)}&referer=${encodeURIComponent(referer)}`,
-  segment: (url: string, referer = '') =>
-    `${useSettingsStore.getState().proxyBaseUrl}/proxy_segment?url=${encodeURIComponent(url)}&referer=${encodeURIComponent(referer)}`,
+  // Desktop and local Vite browser development share the in-process Rust
+  // proxy on 127.0.0.1:8002. Deployed browser clients have no local proxy:
+  // they use signed hosted gateway URLs or the source URL directly.
+  m3u8: (url: string, referer = '') => {
+    const base = getActiveProxyBaseUrl(useSettingsStore.getState().proxyBaseUrl);
+    return base
+      ? `${base}/proxy_m3u8?url=${encodeURIComponent(url)}&referer=${encodeURIComponent(referer)}`
+      : url;
+  },
+  segment: (url: string, referer = '') => {
+    const base = getActiveProxyBaseUrl(useSettingsStore.getState().proxyBaseUrl);
+    return base
+      ? `${base}/proxy_segment?url=${encodeURIComponent(url)}&referer=${encodeURIComponent(referer)}`
+      : url;
+  },
   /** Generic CORS-relay for subtitles/text (host must be allowlisted). */
-  cors: (url: string) =>
-    `${useSettingsStore.getState().proxyBaseUrl}/cors?u=${encodeURIComponent(url)}`,
+  cors: (url: string) => {
+    const base = getActiveProxyBaseUrl(useSettingsStore.getState().proxyBaseUrl);
+    return base ? `${base}/cors?u=${encodeURIComponent(url)}` : url;
+  },
 };

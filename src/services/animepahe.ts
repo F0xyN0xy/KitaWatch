@@ -1,8 +1,9 @@
 import { useSettingsStore } from '@/stores/settingsStore';
+import { requireActiveProxyBaseUrl } from '@/services/nativePlaybackProxy';
 import type { StreamSource } from '@/types';
 
 function proxyBase(): string {
-  return useSettingsStore.getState().proxyBaseUrl.replace(/\/$/, '');
+  return requireActiveProxyBaseUrl(useSettingsStore.getState().proxyBaseUrl);
 }
 
 async function ap<T>(params: Record<string, string | number>): Promise<T> {

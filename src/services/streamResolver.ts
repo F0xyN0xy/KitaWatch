@@ -147,6 +147,7 @@ async function resolveStreamsInner(
     };
   }
 
+  const discoveryStartedAt = performance.now();
   try {
     const settings = useSettingsStore.getState();
     const response = await api.watch(
@@ -173,6 +174,16 @@ async function resolveStreamsInner(
             : response.subtitles ?? [],
       }));
 
+    console.info('[KitaWatch][playback-discovery]', {
+      animeId: String(animeId),
+      episode,
+      audio,
+      clientDurationMs: Math.round(performance.now() - discoveryStartedAt),
+      serverDurationMs: response.durationMs ?? null,
+      streamCount: streams.length,
+      providers: response.providers ?? {},
+    });
+
     if (streams.length === 0) {
       return {
         streams: [],
@@ -190,6 +201,14 @@ async function resolveStreamsInner(
     void verifyStreams(value, animeId, episode, audio);
     return value;
   } catch (error) {
+    console.warn('[KitaWatch][playback-discovery-failed]', {
+      animeId: String(animeId),
+      episode,
+      audio,
+      clientDurationMs: Math.round(performance.now() - discoveryStartedAt),
+      errorType: error instanceof Error ? error.name : typeof error,
+      message: errMsg(error),
+    });
     return {
       streams: [],
       errors: [`KitaWatch API: ${errMsg(error)}`],

@@ -1,6 +1,6 @@
 import { useEffect, useState, lazy, Suspense } from 'react';
 import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { listen } from '@tauri-apps/api/event';
+import { isDesktopApp } from '@/services/platform';
 import Sidebar from '@/components/layout/Sidebar';
 import Header from '@/components/layout/Header';
 import ErrorBoundary from '@/components/ui/ErrorBoundary';
@@ -174,6 +174,7 @@ export default function App() {
 
   useEffect(() => {
     let disposed = false;
+    if (!isDesktopApp()) return;
     const cleanups: (() => void)[] = [];
 
     // Restore saved fullscreen state (no-op outside Tauri).
@@ -203,9 +204,9 @@ export default function App() {
       });
 
     import('@tauri-apps/api/event')
-      .then(async () => {
+      .then(async (eventApi) => {
         if (disposed) return;
-        const un = await listen<string[]>('deep-link://new-url', (e) => {
+        const un = await eventApi.listen<string[]>('deep-link://new-url', (e) => {
           console.info('[kitawatch][oauth] Native deep-link event received', {
             urlCount: e.payload?.length ?? 0,
           });

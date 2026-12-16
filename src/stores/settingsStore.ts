@@ -60,6 +60,8 @@ interface SettingsState {
   autoplayNext: boolean;
   /** Show subtitles by default in direct-media playback. */
   subtitleEnabled: boolean;
+  /** Preferred subtitle language; auto follows the device locale. */
+  preferredSubtitleLanguage: string;
   /** Subtitle font size in pixels. */
   subtitleFontSize: number;
   /** Subtitle text color as a CSS hex color. */
@@ -76,7 +78,7 @@ interface SettingsState {
   preferredDubProvider: string;
   consumetBaseUrl: string;
   enableConsumetFallback: boolean;
-  /** Local proxy sidecar (CORS + referer + m3u8 rewrite). */
+  /** Local proxy fallback URL; desktop prefers the in-process Rust proxy. */
   proxyBaseUrl: string;
   enableAnivexa: boolean;
   /** #4: remember fullscreen state and restore it on the next playback. */
@@ -98,6 +100,7 @@ interface SettingsState {
   setDefaultQuality: (q: Quality) => void;
   setAutoplayNext: (v: boolean) => void;
   setSubtitleEnabled: (v: boolean) => void;
+  setPreferredSubtitleLanguage: (language: string) => void;
   setSubtitleFontSize: (v: number) => void;
   setSubtitleColor: (v: string) => void;
   setSubtitleFontFamily: (v: string) => void;
@@ -124,6 +127,7 @@ export const useSettingsStore = create<SettingsState>()(
       defaultQuality: 'auto',
       autoplayNext: true,
       subtitleEnabled: true,
+      preferredSubtitleLanguage: 'auto',
       subtitleFontSize: 24,
       subtitleColor: '#ffffff',
       subtitleFontFamily: 'Arial, sans-serif',
@@ -152,6 +156,7 @@ export const useSettingsStore = create<SettingsState>()(
       setDefaultQuality: (defaultQuality) => set({ defaultQuality }),
       setAutoplayNext: (autoplayNext) => set({ autoplayNext }),
       setSubtitleEnabled: (subtitleEnabled) => set({ subtitleEnabled }),
+      setPreferredSubtitleLanguage: (preferredSubtitleLanguage) => set({ preferredSubtitleLanguage }),
       setSubtitleFontSize: (subtitleFontSize) =>
         set({ subtitleFontSize: Math.min(40, Math.max(14, Math.round(subtitleFontSize))) }),
       setSubtitleColor: (subtitleColor) => set({ subtitleColor }),
@@ -173,7 +178,7 @@ export const useSettingsStore = create<SettingsState>()(
     }),
     {
       name: 'kitawatch-settings',
-      version: 16,
+      version: 17,
       migrate: (persisted, version) => {
         const s = { ...((persisted as Partial<SettingsState>) ?? {}) };
         if (version < 2) {
@@ -203,6 +208,9 @@ export const useSettingsStore = create<SettingsState>()(
           s.subtitleEnabled = s.subtitleEnabled ?? true;
           s.subtitleFontSize = s.subtitleFontSize ?? 24;
           s.subtitleColor = s.subtitleColor ?? '#ffffff';
+        }
+        if (version < 17) {
+          s.preferredSubtitleLanguage = s.preferredSubtitleLanguage ?? 'auto';
         }
         if (version < 10) {
           s.subtitleFontFamily = s.subtitleFontFamily ?? 'Arial, sans-serif';

@@ -11,6 +11,7 @@ import { api } from '@/services/api';
 import { anilist } from '@/services/anilist';
 import { fetchAnimeInfo } from '@/services/info';
 import { useApi } from '@/hooks/useApi';
+import { useEpisodeMetadata } from '@/hooks/useEpisodeMetadata';
 import { useAnimeStore } from '@/stores/animeStore';
 import { useAuthStore } from '@/stores/authStore';
 import { useHistoryStore } from '@/stores/historyStore';
@@ -125,11 +126,7 @@ export default function Detail() {
   // Load actual provider episode metadata for the detail grid too. Previously
   // this page only generated numbered placeholders, so real titles and images
   // returned by the API were never displayed here.
-  const episodeMetadata = useApi(
-    () => (id ? api.episodes(Number(id), 1) : Promise.resolve([])),
-    [id],
-    { retries: 1 },
-  );
+  const episodeMetadata = useEpisodeMetadata(Number(id) || 0, 1);
   const { favorites, toggleFavorite } = useAnimeStore();
   // Latest watched episode — the Play button resumes instead of restarting.
   const resumeEpisode = useHistoryStore((s) =>

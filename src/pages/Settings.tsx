@@ -55,6 +55,8 @@ export default function Settings() {
     subtitleEnabled,
     subtitleFontSize,
     subtitleColor,
+    preferredSubtitleLanguage,
+    setPreferredSubtitleLanguage,
     setDefaultQuality,
     setAutoplayNext,
     setSubtitleEnabled,
@@ -316,6 +318,32 @@ export default function Settings() {
             <p className="text-xs text-zinc-600">Applies to direct video streams. Embedded providers use their own subtitle controls.</p>
           </div>
           <Toggle on={subtitleEnabled} onChange={setSubtitleEnabled} />
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <p className="text-sm text-zinc-300">Preferred subtitle language</p>
+            <p className="text-xs text-zinc-600">Auto follows your device language. External subtitles are searched when the selected source has no matching track.</p>
+          </div>
+          <select
+            value={preferredSubtitleLanguage}
+            onChange={(event) => setPreferredSubtitleLanguage(event.target.value)}
+            className="max-w-40 rounded-lg bg-ink-800 px-3 py-2 text-sm text-zinc-200 ring-1 ring-white/10 focus:outline-none focus:ring-2 focus:ring-accent-500/60"
+          >
+            <option value="auto">Auto (device)</option>
+            <option value="de">German</option>
+            <option value="en">English</option>
+            <option value="ja">Japanese</option>
+            <option value="es">Spanish</option>
+            <option value="fr">French</option>
+            <option value="it">Italian</option>
+            <option value="pt">Portuguese</option>
+            <option value="ru">Russian</option>
+            <option value="zh">Chinese</option>
+            <option value="ko">Korean</option>
+            <option value="nl">Dutch</option>
+            <option value="pl">Polish</option>
+            <option value="tr">Turkish</option>
+          </select>
         </div>
         <div className="flex items-center justify-between gap-4">
           <div>

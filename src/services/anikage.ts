@@ -1,4 +1,5 @@
 import { useSettingsStore } from '@/stores/settingsStore';
+import { requireActiveProxyBaseUrl } from '@/services/nativePlaybackProxy';
 import type { AudioType, StreamSource, SubtitleTrack } from '@/types';
 
 /**
@@ -12,7 +13,7 @@ const ORIGIN = 'https://anikage.cc/';
 const CDN = 'https://og.bakayaro.live';
 
 function proxyBase(): string {
-  return useSettingsStore.getState().proxyBaseUrl.replace(/\/$/, '');
+  return requireActiveProxyBaseUrl(useSettingsStore.getState().proxyBaseUrl);
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

@@ -1,6 +1,7 @@
 import { useAuthStore } from '@/stores/authStore';
 import { useAnimeStore } from '@/stores/animeStore';
 import { anilist, exchangeAuthCode } from '@/services/anilist';
+import { isAllowedWebOAuthCallbackOrigin, isDesktopApp, WEB_APP_ORIGIN } from '@/services/platform';
 
 // Settings registers a notifier so login progress/errors are visible
 let notifier: ((msg: string) => void) | null = null;
@@ -11,13 +12,13 @@ function notify(msg: string) {
   notifier?.(msg);
 }
 
-// Set true when the user clicks Connect; App polls getCurrent() while true
+// Set true when the user clicks Connect; desktop App polls the deep-link plugin while true.
 let pending = false;
 export function markLoginPending(v: boolean) {
   pending = v;
 }
 export function isLoginPending() {
-  return pending;
+  return isDesktopApp() && pending;
 }
 
 async function finishWithToken(token: string): Promise<boolean> {
@@ -66,8 +67,10 @@ export async function completeLogin(raw: string): Promise<boolean> {
   if (input.includes('access_token=')) {
     try {
       const u = new URL(input);
-      const allowedHosts = ['auth', 'kitawatch.free.nf', 'anilist.co', 'www.anilist.co'];
-      if (!['https:', 'kitawatch:'].includes(u.protocol) || !allowedHosts.includes(u.hostname)) {
+      const allowedHosts = ['auth', 'anilist.co', 'www.anilist.co'];
+      const trustedWebCallback = isAllowedWebOAuthCallbackOrigin(u.origin);
+      const trustedProtocol = u.protocol === 'https:' || u.protocol === 'kitawatch:' || (u.protocol === 'http:' && trustedWebCallback);
+      if (!trustedProtocol || (!trustedWebCallback && !allowedHosts.includes(u.hostname))) {
         notify('That is not a trusted AniList sign-in callback');
         return false;
       }
@@ -90,9 +93,9 @@ export async function completeLogin(raw: string): Promise<boolean> {
   }
 
   // Case 2: kitawatch://auth?code=... callback URL
-  // Whitelist: only allow http(s) URLs and the app's deep-link scheme
+  // Whitelist: only allow http(s) URLs and the app's deep-link scheme.
   const allowedProtocols = ['http:', 'https:', 'kitawatch:'];
-  const allowedHosts = ['auth', 'kitawatch.free.nf', 'anilist.co', 'graphql.anilist.co', 'www.anilist.co'];
+  const allowedHosts = ['auth', new URL(WEB_APP_ORIGIN).hostname, 'anilist.co', 'graphql.anilist.co', 'www.anilist.co'];
   let url: URL;
   try {
     url = new URL(input);
@@ -100,12 +103,11 @@ export async function completeLogin(raw: string): Promise<boolean> {
     notify('Could not parse that as a URL or token');
     return false;
   }
-  // Validate protocol and host against whitelist
   if (!allowedProtocols.includes(url.protocol)) {
     notify('Invalid URL protocol');
     return false;
   }
-  if (!allowedHosts.includes(url.hostname)) {
+  if (!allowedHosts.includes(url.hostname) && !isAllowedWebOAuthCallbackOrigin(url.origin)) {
     notify('That is not a KitaWatch auth callback URL');
     return false;
   }

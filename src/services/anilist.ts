@@ -1,6 +1,7 @@
 import type { AnimeInfo, AnimeSummary } from '@/types';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { DEFAULT_REDIRECT } from '@/stores/authStore';
+import { getOAuthRedirectUri, openExternalUrl } from '@/services/platform';
 
 const API_URL = 'https://graphql.anilist.co';
 /** Public OAuth client ID — identifies the app; users still log in with THEIR account. */
@@ -25,11 +26,44 @@ interface GqlResponse<T> {
   errors?: { message: string }[];
 }
 
+/**
+ * Use native HTTP in packaged Tauri builds so AniList requests do not depend
+ * on the WebView's production-origin CORS policy. Vite/browser development
+ * continues to use fetch directly.
+ */
 async function gql<T>(
   query: string,
   variables: Record<string, unknown> = {},
   token?: string | null,
 ): Promise<T> {
+  if (isTauri()) {
+    let lastError: unknown = null;
+    for (let attemptN = 0; attemptN < 3; attemptN++) {
+      try {
+        const json = await invoke<GqlResponse<T>>('anilist_graphql', {
+          query,
+          variables,
+          token: token?.trim() || null,
+        });
+        if (json.errors?.length) {
+          throw new AniListError(json.errors.map((e) => e.message).join('; '));
+        }
+        if (!json.data) throw new AniListError('AniList returned no data');
+        return json.data;
+      } catch (e) {
+        lastError = e;
+        const message = e instanceof Error ? e.message : String(e);
+        if (!/429|rate limit|too many requests/i.test(message) || attemptN === 2) {
+          throw new AniListError(message);
+        }
+        await new Promise((r) => setTimeout(r, 1500 * (attemptN + 1)));
+      }
+    }
+    throw new AniListError(
+      lastError instanceof Error ? lastError.message : 'AniList request failed',
+    );
+  }
+
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'application/json',
@@ -376,16 +410,14 @@ export const anilist = {
 
 /** Open the AniList authorize page in the system browser. */
 export async function startAniListOAuth(): Promise<void> {
-  // Desktop apps cannot keep a client secret confidential. AniList recommends
-  // the implicit grant for public clients; the token returns in the redirect fragment.
-  const url =
-    `${OAUTH_AUTHORIZE}?client_id=${encodeURIComponent(ANILIST_CLIENT_ID)}&response_type=token`;
-  try {
-    const { openUrl } = await import('@tauri-apps/plugin-opener');
-    await openUrl(url);
-  } catch {
-    window.open(url, '_blank', 'noopener'); // browser-only dev fallback
-  }
+  // Public clients use the implicit grant. Explicitly supply the callback so
+  // browser development returns to localhost while desktop returns via the
+  // production page's registered kitawatch:// deep link.
+  const authorizeUrl = new URL(OAUTH_AUTHORIZE);
+  authorizeUrl.searchParams.set('client_id', ANILIST_CLIENT_ID);
+  authorizeUrl.searchParams.set('redirect_uri', getOAuthRedirectUri('anilist'));
+  authorizeUrl.searchParams.set('response_type', 'token');
+  await openExternalUrl(authorizeUrl.toString(), 'same-tab');
 }
 
 /**
