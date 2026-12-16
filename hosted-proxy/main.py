@@ -9,6 +9,7 @@ from gateway import router as playback_router
 def _allowed_origins() -> list[str]:
     defaults = [
         "https://kitawatch.free.nf",
+        "https://kitawatch.foxynoxy.de",
         "http://localhost:1420",
         "http://127.0.0.1:1420",
         "http://tauri.localhost",

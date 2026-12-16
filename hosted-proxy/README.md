@@ -19,7 +19,7 @@ The signing secret must be identical in this service and Kuhi API. Never expose 
 |---|---:|---|
 | `PLAYBACK_SIGNING_SECRET` | Yes | Random secret, at least 32 characters; identical in Kuhi API |
 | `PLAYBACK_ALLOWED_HOSTS` | Yes | Comma-separated, verified provider/CDN hostnames only |
-| `KITAWATCH_WEB_ORIGINS` | No | Additional exact website origins, comma-separated |
+| `KITAWATCH_WEB_ORIGINS` | No | Additional exact website origins, comma-separated; the legacy and Cloudflare Pages domains are built in |
 
 Do not populate the allowlist with guessed domains. Include only verified HTTPS hosts used by supported streams, nested HLS resources, subtitles, and redirects.
 

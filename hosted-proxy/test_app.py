@@ -28,3 +28,13 @@ def test_proxy_status_does_not_expose_hostnames_or_secret(monkeypatch):
     assert response.json()["enabled"] is True
     assert "cdn.example" not in response.text
     assert "x" * 40 not in response.text
+
+
+def test_cloudflare_pages_origin_receives_cors_header():
+    response = TestClient(app).get(
+        "/health",
+        headers={"Origin": "https://kitawatch.foxynoxy.de"},
+    )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "https://kitawatch.foxynoxy.de"
