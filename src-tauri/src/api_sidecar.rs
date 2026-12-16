@@ -414,7 +414,6 @@ mod imp {
             note("port 8001 already in use at launch — proxy sidecar NOT started (possible port conflict)");
         }
 
-
         procs
     }
 }

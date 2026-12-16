@@ -4,6 +4,7 @@ import Button from '@/components/ui/Button';
 import { api } from '@/services/api';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { isDesktopApp } from '@/services/platform';
+import { getActiveProxyBaseUrl, getNativePlaybackProxyBaseUrl } from '@/services/nativePlaybackProxy';
 
 type Status = 'checking' | 'pass' | 'warning' | 'fail';
 type Check = {
@@ -42,6 +43,7 @@ export default function SystemCheckPanel() {
 
   const runChecks = useCallback(async () => {
     const desktop = isDesktopApp();
+    const nativeProxy = desktop && Boolean(getNativePlaybackProxyBaseUrl());
     setRunning(true);
     setChecks([
       platformCheck(),
@@ -49,11 +51,11 @@ export default function SystemCheckPanel() {
       { id: 'watch-providers', label: 'Unified watch providers', detail: 'Checking the watch-provider adapter status…', status: 'checking' },
       { id: 'anivexa', label: 'Hosted Anivexa adapter', detail: 'Checking the Anivexa health endpoint…', status: 'checking' },
       { id: 'gateway', label: 'Hosted playback gateway', detail: 'Checking signed playback relay configuration…', status: 'checking' },
-      ...(desktop ? [{ id: 'proxy', label: 'Local playback proxy', detail: 'Checking the local playback proxy…', status: 'checking' as const }] : []),
+      ...(desktop ? [{ id: 'proxy', label: nativeProxy ? 'Native Rust playback proxy' : 'Legacy playback proxy sidecar', detail: 'Checking the local playback proxy…', status: 'checking' as const }] : []),
     ]);
 
     const proxyPromise = desktop
-      ? fetch(`${proxyBaseUrl.replace(/\/$/, '')}/openapi.json`, { signal: AbortSignal.timeout(5000) })
+      ? fetch(`${getActiveProxyBaseUrl(proxyBaseUrl)}${nativeProxy ? '/health' : '/openapi.json'}`, { signal: AbortSignal.timeout(5000) })
       : null;
 
     const [results, proxyResults] = await Promise.all([
@@ -108,7 +110,7 @@ export default function SystemCheckPanel() {
       next.push({
         id: 'anivexa',
         label: 'Hosted Anivexa adapter',
-        detail: 'The Anivexa health endpoint responded. Verify its reported health and provider availability in the API response.',
+        detail: `Anivexa is healthy; ${anivexaHealthResult.value.providerCount} provider adapters are registered (not individually probed).`,
         status: 'pass',
       });
     } else {
@@ -154,8 +156,10 @@ export default function SystemCheckPanel() {
       if (proxyResult.status === 'fulfilled' && proxyResult.value.ok) {
         next.push({
           id: 'proxy',
-          label: 'Local playback proxy',
-          detail: 'The local playback proxy responded to its OpenAPI endpoint.',
+          label: nativeProxy ? 'Native Rust playback proxy' : 'Legacy playback proxy sidecar',
+          detail: nativeProxy
+            ? 'The in-process Rust proxy responded to its health endpoint.'
+            : 'The legacy local proxy sidecar responded to its OpenAPI endpoint.',
           status: 'pass',
         });
       } else {
@@ -164,10 +168,10 @@ export default function SystemCheckPanel() {
           : `Proxy returned HTTP ${proxyResult.value.status}.`;
         next.push({
           id: 'proxy',
-          label: 'Local playback proxy',
+          label: nativeProxy ? 'Native Rust playback proxy' : 'Legacy playback proxy sidecar',
           detail,
           status: 'fail',
-          fix: 'Restart KitaWatch and check that the local proxy starts. Use Copy debug report for sidecar and port diagnostics.',
+          fix: 'Restart KitaWatch and check the native proxy startup message in the debug report. The Python sidecar is only a temporary compatibility fallback.',
         });
       }
     }

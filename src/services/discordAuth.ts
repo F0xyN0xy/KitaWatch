@@ -1,7 +1,7 @@
 import type { Session, User } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { parseDiscordAuthCallback } from '@/services/discordAuthUrl';
-import { DISCORD_REDIRECT_URI, openExternalUrl } from '@/services/platform';
+import { getOAuthRedirectUri, openExternalUrl } from '@/services/platform';
 import {
   discordAvatarUrl,
   discordIdentityFromApiProfile,
@@ -78,7 +78,7 @@ export async function startDiscordOAuth(): Promise<void> {
   const { data, error } = await client.auth.signInWithOAuth({
     provider: 'discord',
     options: {
-      redirectTo: DISCORD_REDIRECT_URI,
+      redirectTo: getOAuthRedirectUri('discord'),
       scopes: 'identify',
       skipBrowserRedirect: true,
     },

@@ -76,7 +76,7 @@ interface SettingsState {
   preferredDubProvider: string;
   consumetBaseUrl: string;
   enableConsumetFallback: boolean;
-  /** Local proxy sidecar (CORS + referer + m3u8 rewrite). */
+  /** Local proxy fallback URL; desktop prefers the in-process Rust proxy. */
   proxyBaseUrl: string;
   enableAnivexa: boolean;
   /** #4: remember fullscreen state and restore it on the next playback. */

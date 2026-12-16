@@ -1,4 +1,5 @@
 import { useSettingsStore } from '@/stores/settingsStore';
+import { requireActiveProxyBaseUrl } from '@/services/nativePlaybackProxy';
 import type { AudioType, StreamSource, SubtitleTrack } from '@/types';
 import { classifySourceKind } from './sourceType';
 
@@ -13,7 +14,7 @@ const BASE = 'https://1anime.app';
 const PROVIDER_CANDIDATES = ['ZenV2', 'Zen', 'Pahe', 'Anitaku', 'AnimeHeaven', 'AnimeVerse', 'Senshi', 'Zone'];
 
 function proxyBase(): string {
-  return useSettingsStore.getState().proxyBaseUrl.replace(/\/$/, '');
+  return requireActiveProxyBaseUrl(useSettingsStore.getState().proxyBaseUrl);
 }
 
 async function get<T>(path: string): Promise<T> {

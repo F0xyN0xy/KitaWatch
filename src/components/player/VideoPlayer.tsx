@@ -17,32 +17,27 @@ import { peekAnimeInfo } from '@/services/info';
 import { classifySourceKind, isDirectMedia, subtitleFormat } from '@/services/sourceType';
 import { sanitizeSubtitleMarkup } from '@/services/subtitleMarkup';
 
-/* ASS subtitles via JASSub (libass WASM), loaded from CDN only when needed. */
+/* ASS subtitles via JASSub (libass WASM), loaded as an ES module only when needed. */
 const JASSUB_BASE = 'https://cdn.jsdelivr.net/npm/jassub@1/dist/';
 let jassubLoader: Promise<void> | null = null;
 
 function loadJassub(): Promise<void> {
   if (!jassubLoader) {
-    // jassub is not an npm dependency (it was never installed) 窶・load the
-    // UMD build from the CDN at runtime instead of importing it, so the
-    // bundler never has to resolve it. Failure rejects and the caller
-    // falls back to "no subtitles".
-    jassubLoader = new Promise<void>((resolve, reject) => {
+    jassubLoader = (async () => {
       const link = document.createElement('link');
       link.rel = 'stylesheet';
       link.href = `${JASSUB_BASE}jassub.css`;
       document.head.appendChild(link);
-      const script = document.createElement('script');
-      script.src = `${JASSUB_BASE}jassub.js`;
-      script.onload = () => resolve();
-      script.onerror = () => reject(new Error('jassub CDN load failed'));
-      document.head.appendChild(script);
-    }).then(() => {
-      const w = window as unknown as { JASSub?: unknown };
-      if (w.JASSub) {
-        (Artplayer as unknown as { JASSub: unknown }).JASSub = w.JASSub;
+
+      // JASSUB ships as an ES module. Loading it through a classic script tag
+      // causes "Cannot use import statement outside a module".
+      const module = await import(/* @vite-ignore */ `${JASSUB_BASE}jassub.js`);
+      const JASSub = module.default ?? module.JASSub ?? module.JASSUB;
+      if (typeof JASSub !== 'function') {
+        throw new Error('JASSUB module did not expose its constructor');
       }
-    });
+      (Artplayer as unknown as { JASSub: unknown }).JASSub = JASSub;
+    })();
   }
   return jassubLoader;
 }
@@ -380,7 +375,17 @@ function MediaPlayer({
 
     const sub = latest.current.subtitles?.[0];
     const subType = sub ? subtitleFormat(sub.url) : null;
-    const mediaUrl = source.gatewayUrl ? resolveApiUrl(source.gatewayUrl) : source.url;
+    // In desktop and local-browser development, prefer the Rust proxy over
+    // the hosted gateway. This avoids browser CORS failures on gateway URLs
+    // while keeping production web playback on the hosted relay.
+    const localMediaUrl = kind === 'hls'
+      ? proxy.m3u8(source.url, source.referer ?? '')
+      : source.url;
+    const mediaUrl = localMediaUrl !== source.url
+      ? localMediaUrl
+      : source.gatewayUrl
+        ? resolveApiUrl(source.gatewayUrl)
+        : source.url;
 
     const init = async () => {
       // Subtitles: remote subtitle hosts are usually CORS-locked, and a failed
@@ -395,8 +400,9 @@ function MediaPlayer({
         const primarySubtitleUrl = sub.gatewayUrl
           ? resolveApiUrl(sub.gatewayUrl)
           : sub.url;
-        const subtitleCandidates = isDesktopApp()
-          ? [primarySubtitleUrl, proxy.segment(sub.url, source.referer ?? '')]
+        const localSubtitleUrl = proxy.segment(sub.url, source.referer ?? '');
+        const subtitleCandidates = localSubtitleUrl !== sub.url
+          ? [localSubtitleUrl, primarySubtitleUrl]
           : [primarySubtitleUrl];
         for (const candidate of subtitleCandidates) {
           try {
@@ -467,10 +473,11 @@ function MediaPlayer({
             // signs every child resource. Use it first; desktop retains the
             // local proxy fallback while browsers try the direct URL.
             const activeSource = latest.current.source;
-            const finalUrl = activeSource.gatewayUrl
-              ? resolveApiUrl(activeSource.gatewayUrl)
-              : isDesktopApp()
-                ? proxy.m3u8(url, activeSource.referer ?? '')
+            const localUrl = proxy.m3u8(activeSource.url, activeSource.referer ?? '');
+            const finalUrl = localUrl !== activeSource.url
+              ? localUrl
+              : activeSource.gatewayUrl
+                ? resolveApiUrl(activeSource.gatewayUrl)
                 : url;
             if (Hls.isSupported()) {
               hlsRef.current?.destroy();
@@ -579,9 +586,12 @@ function MediaPlayer({
         loadJassub()
           .then(() => {
             if (!cancelled) {
-              const subtitleUrl = sub.gatewayUrl
-                ? resolveApiUrl(sub.gatewayUrl)
-                : proxy.cors(sub.url);
+              const localSubtitleUrl = proxy.segment(sub.url, source.referer ?? '');
+              const subtitleUrl = localSubtitleUrl !== sub.url
+                ? localSubtitleUrl
+                : sub.gatewayUrl
+                  ? resolveApiUrl(sub.gatewayUrl)
+                  : proxy.cors(sub.url);
               player.plugins.add(jassubPlugin(subtitleUrl));
             }
           })
@@ -852,7 +862,14 @@ function MediaPlayer({
     progressCommittedRef.current = false;
     hlsRef.current?.destroy();
     hlsRef.current = null;
-    const nextUrl = source.gatewayUrl ? resolveApiUrl(source.gatewayUrl) : source.url;
+    const localNextUrl = kind === 'hls'
+      ? proxy.m3u8(source.url, source.referer ?? '')
+      : source.url;
+    const nextUrl = localNextUrl !== source.url
+      ? localNextUrl
+      : source.gatewayUrl
+        ? resolveApiUrl(source.gatewayUrl)
+        : source.url;
     void art.switchUrl(nextUrl).then(() => {
       if (switchSequence !== switchSequenceRef.current) return;
       currentEpisodeRef.current = nextEpisode;
@@ -916,7 +933,9 @@ function MediaPlayer({
   // floating mini-player mode without rebuilding the video element.
   useEffect(() => {
     if (!art) return;
-    art.setting.show = !compact;
+    // Do not open the settings panel when entering normal player mode.
+    // Only close it when switching into compact mode.
+    if (compact) art.setting.show = false;
 
     const playerElement = art.template.$player;
     const settingsControl =
@@ -947,8 +966,9 @@ function MediaPlayer({
       const primarySubtitleUrl = track.gatewayUrl
         ? resolveApiUrl(track.gatewayUrl)
         : track.url;
-      const subtitleCandidates = isDesktopApp()
-        ? [primarySubtitleUrl, proxy.segment(track.url, source.referer ?? '')]
+      const localSubtitleUrl = proxy.segment(track.url, source.referer ?? '');
+      const subtitleCandidates = localSubtitleUrl !== track.url
+        ? [localSubtitleUrl, primarySubtitleUrl]
         : [primarySubtitleUrl];
       for (const candidate of subtitleCandidates) {
         try {

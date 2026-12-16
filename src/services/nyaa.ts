@@ -1,4 +1,5 @@
 import { useSettingsStore } from '@/stores/settingsStore';
+import { requireActiveProxyBaseUrl } from '@/services/nativePlaybackProxy';
 
 export interface NyaaResult {
   title: string;
@@ -41,7 +42,7 @@ export function nyaaSearchUrl(query: string): string {
 export async function searchNyaa(query: string): Promise<NyaaResult[]> {
   const target = NYAA_RSS.replace('{q}', encodeURIComponent(query));
 
-  const proxyBase = useSettingsStore.getState().proxyBaseUrl;
+  const proxyBase = requireActiveProxyBaseUrl(useSettingsStore.getState().proxyBaseUrl);
   const proxyUrl = `${proxyBase}/fetch?u=${encodeURIComponent(target)}&ref=${encodeURIComponent('https://nyaa.si/')}`;
 
   let xml: string;
