@@ -1,4 +1,4 @@
-import { isAllowedWebOAuthCallbackOrigin } from './platform.ts';
+import { isAllowedOAuthCallbackOrigin } from './platform.ts';
 
 export interface DiscordAuthCallback {
   code: string;
@@ -16,7 +16,7 @@ export function parseDiscordAuthCallback(rawUrl: string): DiscordAuthCallback | 
     // custom-protocol desktop callback (Node tests have no browser window).
     const isWebCallback =
       !isDesktopCallback &&
-      isAllowedWebOAuthCallbackOrigin(url.origin) &&
+      isAllowedOAuthCallbackOrigin(url.origin) &&
       url.searchParams.get('oauth_callback') === 'discord';
 
     if (!isDesktopCallback && !isWebCallback) return null;

@@ -1,11 +1,17 @@
 import type { AnimeInfo, AnimeSummary } from '@/types';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { DEFAULT_REDIRECT } from '@/stores/authStore';
-import { getOAuthRedirectUri, openExternalUrl } from '@/services/platform';
+import { getOAuthRedirectUri, isDesktopApp, openExternalUrl } from '@/services/platform';
 
 const API_URL = 'https://graphql.anilist.co';
-/** Public OAuth client ID — identifies the app; users still log in with THEIR account. */
-export const ANILIST_CLIENT_ID = '34664';
+/** Public OAuth client IDs — each is registered for its own redirect origin. */
+const DESKTOP_ANILIST_CLIENT_ID = '34664';
+const WEB_ANILIST_CLIENT_ID = '51128';
+
+/** Select the AniList OAuth client registered for this application's callback origin. */
+export const ANILIST_CLIENT_ID = isDesktopApp()
+  ? DESKTOP_ANILIST_CLIENT_ID
+  : WEB_ANILIST_CLIENT_ID;
 export const OAUTH_AUTHORIZE = 'https://anilist.co/api/v2/oauth/authorize';
 /** Redirect URI — must exactly match the AniList client's registered URL. */
 export function getRedirectUri(): string {

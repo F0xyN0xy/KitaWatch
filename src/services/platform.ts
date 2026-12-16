@@ -1,6 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core';
 
-const DEFAULT_WEB_APP_URL = 'https://kitawatch.free.nf';
+const DESKTOP_CALLBACK_ORIGIN = 'https://kitawatch.free.nf';
+const DEFAULT_WEB_APP_URL = 'https://kitawatch.foxynoxy.de';
 const configuredWebAppUrl = import.meta.env?.VITE_APP_URL?.trim();
 
 function resolveWebAppOrigin(value: string | undefined): string {
@@ -14,33 +15,45 @@ function resolveWebAppOrigin(value: string | undefined): string {
   }
 }
 
-/** Canonical browser origin used by OAuth callbacks and deployment configuration. */
+/** Canonical browser origin used by the web build and its OAuth callbacks. */
 export const WEB_APP_ORIGIN = resolveWebAppOrigin(configuredWebAppUrl);
 export const ANILIST_REDIRECT_URI = `${WEB_APP_ORIGIN}/?oauth_callback=anilist`;
 export const DISCORD_REDIRECT_URI = `${WEB_APP_ORIGIN}/?oauth_callback=discord`;
+export const DESKTOP_ANILIST_REDIRECT_URI = `${DESKTOP_CALLBACK_ORIGIN}/?oauth_callback=anilist`;
+export const DESKTOP_DISCORD_REDIRECT_URI = `${DESKTOP_CALLBACK_ORIGIN}/?oauth_callback=discord`;
 
 export type OAuthProvider = 'anilist' | 'discord';
 
-/** Use the local Vite origin for browser development; desktop builds retain
- * the production callback that hands the result back through kitawatch://. */
+/**
+ * Desktop OAuth returns through the existing free.nf landing page, which
+ * forwards credentials to the app's kitawatch:// deep link. Browser OAuth
+ * returns directly to the Cloudflare Pages origin. Local browser development
+ * uses its own Vite origin.
+ */
 export function getOAuthRedirectUri(provider: OAuthProvider): string {
+  if (isDesktopApp()) {
+    return provider === 'anilist'
+      ? DESKTOP_ANILIST_REDIRECT_URI
+      : DESKTOP_DISCORD_REDIRECT_URI;
+  }
+
   const callback = `/?oauth_callback=${provider}`;
   if (
-    !isDesktopApp() &&
     import.meta.env.DEV &&
     typeof window !== 'undefined' &&
     ['localhost', '127.0.0.1'].includes(window.location.hostname)
   ) {
     return new URL(callback, window.location.origin).toString();
   }
+
   return provider === 'anilist' ? ANILIST_REDIRECT_URI : DISCORD_REDIRECT_URI;
 }
 
-/** Trust the production callback or this exact local Vite origin in dev. */
-export function isAllowedWebOAuthCallbackOrigin(origin: string): boolean {
+/** Trust only the configured web callback, desktop landing page, or exact local Vite origin. */
+export function isAllowedOAuthCallbackOrigin(origin: string): boolean {
+  if (isDesktopApp()) return origin === DESKTOP_CALLBACK_ORIGIN;
   if (origin === WEB_APP_ORIGIN) return true;
   return Boolean(
-    !isDesktopApp() &&
     import.meta.env.DEV &&
     typeof window !== 'undefined' &&
     origin === window.location.origin &&
