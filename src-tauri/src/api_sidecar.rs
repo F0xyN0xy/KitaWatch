@@ -1,8 +1,8 @@
 //! Sidecars.
 //!
 //! - Debug builds: spawn only the local playback proxy from `proxy/`.
-//! - Release builds: spawn the bundled playback proxy. Legacy Kuhi and
-//!   Anivexa executables are still detected for upgrade compatibility.
+//! - Release builds: spawn only the bundled playback proxy. Kuhi and
+//!   Anivexa are hosted services and are never launched as local sidecars.
 //!   Python sidecars are PyInstaller --noconsole builds (no window).
 //!
 //! The frontend talks to 127.0.0.1 — this only keeps the local
@@ -393,27 +393,6 @@ mod imp {
         let mut procs = Vec::new();
         let logs = super::log_dir(app);
 
-        if !port_open("127.0.0.1:8000") {
-            if let Some(exe) = bundled_exe_with_app("kitawatch-kuhi-api", app)
-                .or_else(|| bundled_exe("kitawatch-kuhi-api"))
-            {
-                let mut cmd = Command::new(&exe);
-                cmd.env("PORT", "8000");
-                eprintln!("[kitawatch] spawning kuhi-api from {}", exe.display());
-                if let Some(c) = spawn_logged("kitawatch-kuhi-api", &logs, cmd) {
-                    eprintln!(
-                        "[kitawatch] started bundled kuhi-api on 127.0.0.1:8000 (log: {})",
-                        logs.join("kitawatch-kuhi-api.log").display()
-                    );
-                    procs.push(("Kuhi API", Proc::Bundled(c)));
-                } else {
-                    note(format!("failed to spawn kuhi-api from {}", exe.display()));
-                }
-            }
-        } else {
-            note("port 8000 already in use at launch — Kuhi sidecar NOT started (possible port conflict)");
-        }
-
         if !port_open("127.0.0.1:8001") {
             if let Some(exe) = bundled_exe_with_app("kitawatch-proxy", app)
                 .or_else(|| bundled_exe("kitawatch-proxy"))
@@ -435,26 +414,6 @@ mod imp {
             note("port 8001 already in use at launch — proxy sidecar NOT started (possible port conflict)");
         }
 
-        if !port_open("127.0.0.1:4000") {
-            if let Some(exe) = bundled_exe_with_app("kitawatch-anivexa", app)
-                .or_else(|| bundled_exe("kitawatch-anivexa"))
-            {
-                let mut anivexa_cmd = Command::new(&exe);
-                anivexa_cmd.env("PORT", "4000");
-                eprintln!("[kitawatch] spawning anivexa from {}", exe.display());
-                if let Some(c) = spawn_logged("kitawatch-anivexa", &logs, anivexa_cmd) {
-                    eprintln!(
-                        "[kitawatch] started bundled anivexa on 127.0.0.1:4000 (log: {})",
-                        logs.join("kitawatch-anivexa.log").display()
-                    );
-                    procs.push(("Anivexa API", Proc::Bundled(c)));
-                } else {
-                    note(format!("failed to spawn anivexa from {}", exe.display()));
-                }
-            }
-        } else {
-            note("port 4000 already in use at launch — Anivexa sidecar NOT started (possible port conflict)");
-        }
 
         procs
     }

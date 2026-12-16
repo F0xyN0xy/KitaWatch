@@ -44,17 +44,26 @@ export default function SystemCheckPanel() {
     setChecks([
       platformCheck(),
       { id: 'api', label: 'Hosted KitaWatch API', detail: 'Checking the hosted KitaWatch API status endpoint…', status: 'checking' },
+      { id: 'watch-providers', label: 'Unified watch providers', detail: 'Checking the watch-provider adapter status…', status: 'checking' },
+      { id: 'anivexa', label: 'Hosted Anivexa adapter', detail: 'Checking the Anivexa health endpoint…', status: 'checking' },
+      { id: 'gateway', label: 'Hosted playback gateway', detail: 'Checking signed playback relay configuration…', status: 'checking' },
       { id: 'proxy', label: 'Local playback proxy', detail: 'Checking the local playback proxy sidecar…', status: 'checking' },
     ]);
 
     const os = platformCheck();
     const results = await Promise.allSettled([
       api.providersStatus(),
+      api.watchProvidersStatus(),
+      api.anivexaHealthStatus(),
+      api.playbackGatewayStatus(),
       fetch(`${proxyBaseUrl.replace(/\/$/, '')}/openapi.json`, { signal: AbortSignal.timeout(5000) }),
     ]);
 
     const apiResult = results[0];
-    const proxyResult = results[1];
+    const watchProvidersResult = results[1];
+    const anivexaHealthResult = results[2];
+    const gatewayResult = results[3];
+    const proxyResult = results[4];
     const next: Check[] = [os];
 
     if (apiResult.status === 'fulfilled') {
@@ -71,6 +80,65 @@ export default function SystemCheckPanel() {
         detail: apiResult.reason instanceof Error ? apiResult.reason.message : 'The hosted API status request failed.',
         status: 'fail',
         fix: 'Check your internet connection and retry. If the hosted API remains unavailable, wait and try again later; use Copy debug report in Troubleshooting if the problem persists.',
+      });
+    }
+
+    if (watchProvidersResult.status === 'fulfilled') {
+      next.push({
+        id: 'watch-providers',
+        label: 'Unified watch providers',
+        detail: 'The hosted watch-provider status endpoint responded. This confirms route availability, not that every provider is configured or returning streams.',
+        status: 'pass',
+      });
+    } else {
+      next.push({
+        id: 'watch-providers',
+        label: 'Unified watch providers',
+        detail: watchProvidersResult.reason instanceof Error ? watchProvidersResult.reason.message : 'The watch-provider status request failed.',
+        status: 'warning',
+        fix: 'Check the deployed Kuhi API version and its unified watch-provider adapter configuration.',
+      });
+    }
+
+    if (anivexaHealthResult.status === 'fulfilled') {
+      next.push({
+        id: 'anivexa',
+        label: 'Hosted Anivexa adapter',
+        detail: 'The Anivexa health endpoint responded. Verify its reported health and provider availability in the API response.',
+        status: 'pass',
+      });
+    } else {
+      next.push({
+        id: 'anivexa',
+        label: 'Hosted Anivexa adapter',
+        detail: anivexaHealthResult.reason instanceof Error ? anivexaHealthResult.reason.message : 'The Anivexa health request failed.',
+        status: 'warning',
+        fix: 'Check Anivexa deployment health and the Kuhi API adapter connection.',
+      });
+    }
+
+    if (gatewayResult.status === 'fulfilled' && gatewayResult.value.enabled) {
+      next.push({
+        id: 'gateway',
+        label: 'Hosted playback gateway',
+        detail: `The signed relay is enabled and reports ${gatewayResult.value.allowlistedHostCount ?? 0} allowlisted host(s).`,
+        status: 'pass',
+      });
+    } else if (gatewayResult.status === 'fulfilled') {
+      next.push({
+        id: 'gateway',
+        label: 'Hosted playback gateway',
+        detail: 'The hosted relay is not enabled. Playback may still use the local proxy for sources without gateway URLs.',
+        status: 'warning',
+        fix: 'Configure PLAYBACK_SIGNING_SECRET and PLAYBACK_ALLOWED_HOSTS on the hosted KitaWatch API before removing the local proxy.',
+      });
+    } else {
+      next.push({
+        id: 'gateway',
+        label: 'Hosted playback gateway',
+        detail: gatewayResult.reason instanceof Error ? gatewayResult.reason.message : 'Could not read hosted gateway status.',
+        status: 'warning',
+        fix: 'The local proxy remains the fallback. Check the hosted API if gateway playback is expected.',
       });
     }
 

@@ -1,5 +1,4 @@
-// NOTE: Kuhi API v3.0 shapes. The API is experimental — keep these
-// interfaces defensive and adjust if the deployed instance drifts.
+// KitaWatch unified API response shapes. Keep network-facing fields defensive.
 
 /** v3 list endpoints return a paginated envelope. */
 export interface Paged<T> {
@@ -116,6 +115,20 @@ export interface ProviderStatus {
     }
   >;
 }
+/** GET /providers/watch/status */
+export interface WatchProviderStatus {
+  kuhi?: { configured?: boolean; registered?: boolean };
+  anivexa?: { configured?: boolean; registered?: boolean; providerCount?: number; error?: string | null };
+}
+
+/** GET /playback/status */
+export interface PlaybackGatewayStatus {
+  enabled: boolean;
+  allowlistedHostCount?: number;
+  tokenTtlSeconds?: number;
+  maxConcurrentRequests?: number;
+}
+
 export type AudioType = 'sub' | 'dub';
 
 export type FilterSort =

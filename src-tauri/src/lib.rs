@@ -1,4 +1,5 @@
 mod api_sidecar;
+mod anilist;
 mod commands;
 mod config;
 mod discord;
@@ -48,6 +49,8 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .invoke_handler(tauri::generate_handler![
+            anilist::anilist_graphql,
+            anilist::kitawatch_anime_info,
             commands::exchange_anilist_token,
             commands::download_episode,
             commands::collect_debug_report,

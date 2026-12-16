@@ -78,6 +78,7 @@ interface Props {
   hasNextEpisode: boolean;
   onEnded: () => void;
   onFatal: () => void;
+  compact?: boolean;
 }
 
 /**
@@ -280,6 +281,7 @@ function MediaPlayer({
   hasNextEpisode,
   onEnded,
   onFatal,
+  compact = false,
 }: Props & { kind: 'hls' | 'mp4' }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const hlsRef = useRef<Hls | null>(null);
@@ -453,7 +455,7 @@ function MediaPlayer({
                 escape: false,
                 style: {
                   color: '#fff',
-                  fontSize: '24px',
+                  fontSize: compact ? `${Math.min(subtitleFontSize, 18)}px` : `${subtitleFontSize}px`,
                   textShadow: '0 0 5px #000',
                 },
               },
@@ -889,7 +891,7 @@ function MediaPlayer({
     player.subtitle.show = settings.subtitleEnabled;
     player.subtitle.style({
       color: settings.subtitleColor,
-      fontSize: `${settings.subtitleFontSize}px`,
+      fontSize: `${compact ? Math.min(settings.subtitleFontSize, 18) : settings.subtitleFontSize}px`,
       fontFamily: settings.subtitleFontFamily,
       fontWeight: settings.subtitleBold ? 'bold' : 'normal',
       textShadow: settings.subtitleOutline
@@ -906,7 +908,23 @@ function MediaPlayer({
     } catch {
       setSubtitleNotice('Subtitle styling is unavailable for this stream.');
     }
-  }, [art, subtitleEnabled, subtitleFontSize, subtitleColor, subtitleFontFamily, subtitleBold, subtitleOutline]);
+  }, [art, compact, subtitleEnabled, subtitleFontSize, subtitleColor, subtitleFontFamily, subtitleBold, subtitleOutline]);
+
+  // Keep the live player in sync when the app moves between full-page and
+  // floating mini-player mode without rebuilding the video element.
+  useEffect(() => {
+    if (!art) return;
+    art.setting.show = !compact;
+
+    const playerElement = art.template.$player;
+    const settingsControl =
+      playerElement.querySelector<HTMLElement>('.art-control-setting');
+    if (settingsControl) settingsControl.style.display = compact ? 'none' : '';
+
+    const controls = art.controls as unknown as Record<string, HTMLElement | undefined>;
+    const subtitleControl = controls['kitawatch-subtitles'];
+    if (subtitleControl) subtitleControl.style.display = compact ? 'none' : '';
+  }, [art, compact]);
 
   // Load the selected track through the direct URL first, then the local
   // playback proxy. Blob URLs avoid cross-origin subtitle requests and work
@@ -965,7 +983,7 @@ function MediaPlayer({
   // Mount subtitle controls inside ArtPlayer's fullscreen subtree.
   useEffect(() => {
     const playerElement = art?.template.$player;
-    if (!playerElement || !subtitles?.length) {
+    if (compact || !playerElement || !subtitles?.length) {
       setSubtitleSettingsHost(null);
       return;
     }
@@ -977,7 +995,7 @@ function MediaPlayer({
       setSubtitleSettingsHost(null);
       host.remove();
     };
-  }, [art, subtitles?.length]);
+  }, [art, compact, subtitles?.length]);
 
   // intro/outro skip buttons (AniSkip data). Only visible while the
   // playhead is inside the skip window 窶・no permanent button clutter.
@@ -1027,7 +1045,7 @@ function MediaPlayer({
   return (
     <div className={FRAME_CLASS}>
       <div ref={containerRef} className="aspect-video w-full" />
-      {kind === 'mp4' && (
+      {!compact && kind === 'mp4' && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/5 bg-ink-900 px-3 py-2">
           <button
             type="button"
@@ -1049,7 +1067,7 @@ function MediaPlayer({
           )}
         </div>
       )}
-      {subtitleSettingsHost && subtitles && subtitles.length > 0 && subtitleSettingsOpen && createPortal(
+      {!compact && subtitleSettingsHost && subtitles && subtitles.length > 0 && subtitleSettingsOpen && createPortal(
         <div className="pointer-events-auto absolute bottom-12 right-3 z-[100]">
             <div className="w-72 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl bg-black/90 p-4 text-sm text-white shadow-2xl ring-1 ring-white/20">
               <label className="flex items-center justify-between gap-3">

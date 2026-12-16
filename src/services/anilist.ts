@@ -1,5 +1,5 @@
 import type { AnimeInfo, AnimeSummary } from '@/types';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { DEFAULT_REDIRECT } from '@/stores/authStore';
 
 const API_URL = 'https://graphql.anilist.co';
@@ -25,11 +25,44 @@ interface GqlResponse<T> {
   errors?: { message: string }[];
 }
 
+/**
+ * Use native HTTP in packaged Tauri builds so AniList requests do not depend
+ * on the WebView's production-origin CORS policy. Vite/browser development
+ * continues to use fetch directly.
+ */
 async function gql<T>(
   query: string,
   variables: Record<string, unknown> = {},
   token?: string | null,
 ): Promise<T> {
+  if (isTauri()) {
+    let lastError: unknown = null;
+    for (let attemptN = 0; attemptN < 3; attemptN++) {
+      try {
+        const json = await invoke<GqlResponse<T>>('anilist_graphql', {
+          query,
+          variables,
+          token: token?.trim() || null,
+        });
+        if (json.errors?.length) {
+          throw new AniListError(json.errors.map((e) => e.message).join('; '));
+        }
+        if (!json.data) throw new AniListError('AniList returned no data');
+        return json.data;
+      } catch (e) {
+        lastError = e;
+        const message = e instanceof Error ? e.message : String(e);
+        if (!/429|rate limit|too many requests/i.test(message) || attemptN === 2) {
+          throw new AniListError(message);
+        }
+        await new Promise((r) => setTimeout(r, 1500 * (attemptN + 1)));
+      }
+    }
+    throw new AniListError(
+      lastError instanceof Error ? lastError.message : 'AniList request failed',
+    );
+  }
+
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'application/json',
