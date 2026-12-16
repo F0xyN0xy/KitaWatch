@@ -1,6 +1,7 @@
 import { useSettingsStore } from '@/stores/settingsStore';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { mapAnime } from '@/services/anivexa';
+import { getActiveProxyBaseUrl } from '@/services/nativePlaybackProxy';
 import type {
   AnimeInfo,
   AnimeSummary,
@@ -46,6 +47,33 @@ interface UnifiedWatchResponse {
   providerMetadata?: Record<string, unknown>;
   playbackGateway?: { enabled?: boolean; availableStreams?: number };
   durationMs?: number;
+}
+
+interface SubtitleSearchResult {
+  fileId: number;
+  language: string;
+  release: string;
+  fileName: string;
+  downloadCount: number;
+  ratings: number;
+  trusted: boolean;
+  hearingImpaired: boolean;
+  aiTranslated: boolean;
+  machineTranslated: boolean;
+  fps?: number | null;
+  episodeMatch: boolean;
+  score: number;
+  source: string;
+}
+
+interface SubtitleSearchResponse {
+  provider: string;
+  title: string;
+  episode: number;
+  languages: string[];
+  audio: AudioType;
+  results: SubtitleSearchResult[];
+  total: number;
 }
 
 export class ApiError extends Error {
@@ -513,6 +541,14 @@ export const api = {
   episodes: (id: number | string, episode = 1) =>
     loadEpisodes(Number(id), Math.max(1, Number(episode) || 1)),
 
+  /** Search external subtitles without exposing the OpenSubtitles key to clients. */
+  searchSubtitles: (anilistId: number | string, episode: number, audio: AudioType = 'sub') =>
+    request<SubtitleSearchResponse>(
+      '/subtitles/search',
+      { anilist_id: Number(anilistId), episode, audio, limit: 40 },
+      10_000,
+    ),
+
   // Streaming
   extract: (query: number | string, episode: number, audio: AudioType = 'sub') =>
     request<ExtractResponse>(`/extract/${encodeURIComponent(String(query))}`, {
@@ -535,8 +571,8 @@ export const api = {
   providersStatus: () => request<ProviderStatus>('/providers/unified/status'),
   /** Playback discovery adapter configuration (Kuhi + Anivexa). */
   watchProvidersStatus: () => request<WatchProviderStatus>('/providers/watch/status'),
-  /** Hosted Anivexa adapter health (HTTP reachability only). */
-  anivexaHealthStatus: () => request<unknown>('/providers/watch/anivexa-health'),
+  /** Hosted Anivexa service health, reported by its dedicated health endpoint. */
+  anivexaHealthStatus: () => request<{ status: string; providerCount: number }>('/providers/watch/anivexa-health'),
   /** Hosted signed HLS/media/subtitle relay configuration. */
   playbackGatewayStatus: () => request<PlaybackGatewayStatus>('/playback/status'),
 };
@@ -549,11 +585,24 @@ export const api = {
  * have been confirmed across supported providers.
  */
 export const proxy = {
-  m3u8: (url: string, referer = '') =>
-    `${useSettingsStore.getState().proxyBaseUrl}/proxy_m3u8?url=${encodeURIComponent(url)}&referer=${encodeURIComponent(referer)}`,
-  segment: (url: string, referer = '') =>
-    `${useSettingsStore.getState().proxyBaseUrl}/proxy_segment?url=${encodeURIComponent(url)}&referer=${encodeURIComponent(referer)}`,
+  // Desktop and local Vite browser development share the in-process Rust
+  // proxy on 127.0.0.1:8002. Deployed browser clients have no local proxy:
+  // they use signed hosted gateway URLs or the source URL directly.
+  m3u8: (url: string, referer = '') => {
+    const base = getActiveProxyBaseUrl(useSettingsStore.getState().proxyBaseUrl);
+    return base
+      ? `${base}/proxy_m3u8?url=${encodeURIComponent(url)}&referer=${encodeURIComponent(referer)}`
+      : url;
+  },
+  segment: (url: string, referer = '') => {
+    const base = getActiveProxyBaseUrl(useSettingsStore.getState().proxyBaseUrl);
+    return base
+      ? `${base}/proxy_segment?url=${encodeURIComponent(url)}&referer=${encodeURIComponent(referer)}`
+      : url;
+  },
   /** Generic CORS-relay for subtitles/text (host must be allowlisted). */
-  cors: (url: string) =>
-    `${useSettingsStore.getState().proxyBaseUrl}/cors?u=${encodeURIComponent(url)}`,
+  cors: (url: string) => {
+    const base = getActiveProxyBaseUrl(useSettingsStore.getState().proxyBaseUrl);
+    return base ? `${base}/cors?u=${encodeURIComponent(url)}` : url;
+  },
 };

@@ -1,10 +1,18 @@
-mod api_sidecar;
 mod anilist;
+mod api_sidecar;
 mod commands;
 mod config;
 mod discord;
+mod playback_proxy;
 mod proc_group;
 use tauri::Manager;
+
+struct NativeProxyUrl(String);
+
+#[tauri::command]
+fn native_playback_proxy_url(state: tauri::State<'_, NativeProxyUrl>) -> String {
+    state.0.clone()
+}
 
 struct SidecarLifecycle {
     sidecars: Option<api_sidecar::Sidecars>,
@@ -56,6 +64,7 @@ pub fn run() {
             commands::collect_debug_report,
             commands::discord_presence_set,
             commands::discord_presence_clear,
+            native_playback_proxy_url,
         ]);
 
     builder
@@ -78,6 +87,26 @@ pub fn run() {
                     }
                 }
             }
+
+            // Start the in-process proxy (HLS + legacy provider routes) on the stable
+            // loopback port shared with local browser development. Python is still a temporary fallback.
+            let native_proxy = match playback_proxy::NativeProxyServer::start() {
+                Ok(server) => {
+                    let url = server.base_url().to_string();
+                    eprintln!("[kitawatch][native-proxy] native proxy ready at {url}");
+                    Some(server)
+                }
+                Err(error) => {
+                    eprintln!("[kitawatch][native-proxy] startup failed; Python HLS fallback remains active: {error}");
+                    None
+                }
+            };
+            let native_proxy_url = native_proxy
+                .as_ref()
+                .map(|server| server.base_url().to_string())
+                .unwrap_or_default();
+            app.manage(NativeProxyUrl(native_proxy_url));
+            app.manage(std::sync::Mutex::new(native_proxy));
 
             // Tauri runs setup before creating configured windows. Sidecar
             // cleanup and spawn checks can take over a second, so run them off
@@ -112,6 +141,13 @@ pub fn run() {
         .expect("error while building KitaWatch")
         .run(move |app_handle, event| {
             if let tauri::RunEvent::Exit = event {
+                if let Some(proxy_state) = app_handle.try_state::<std::sync::Mutex<Option<playback_proxy::NativeProxyServer>>>() {
+                    if let Ok(mut proxy_state) = proxy_state.lock() {
+                        if let Some(mut proxy) = proxy_state.take() {
+                            proxy.stop();
+                        }
+                    }
+                }
                 if let Some(state) = app_handle.try_state::<std::sync::Mutex<SidecarLifecycle>>() {
                     if let Ok(mut state) = state.lock() {
                         state.shutting_down = true;

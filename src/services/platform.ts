@@ -19,6 +19,35 @@ export const WEB_APP_ORIGIN = resolveWebAppOrigin(configuredWebAppUrl);
 export const ANILIST_REDIRECT_URI = `${WEB_APP_ORIGIN}/?oauth_callback=anilist`;
 export const DISCORD_REDIRECT_URI = `${WEB_APP_ORIGIN}/?oauth_callback=discord`;
 
+export type OAuthProvider = 'anilist' | 'discord';
+
+/** Use the local Vite origin for browser development; desktop builds retain
+ * the production callback that hands the result back through kitawatch://. */
+export function getOAuthRedirectUri(provider: OAuthProvider): string {
+  const callback = `/?oauth_callback=${provider}`;
+  if (
+    !isDesktopApp() &&
+    import.meta.env.DEV &&
+    typeof window !== 'undefined' &&
+    ['localhost', '127.0.0.1'].includes(window.location.hostname)
+  ) {
+    return new URL(callback, window.location.origin).toString();
+  }
+  return provider === 'anilist' ? ANILIST_REDIRECT_URI : DISCORD_REDIRECT_URI;
+}
+
+/** Trust the production callback or this exact local Vite origin in dev. */
+export function isAllowedWebOAuthCallbackOrigin(origin: string): boolean {
+  if (origin === WEB_APP_ORIGIN) return true;
+  return Boolean(
+    !isDesktopApp() &&
+    import.meta.env.DEV &&
+    typeof window !== 'undefined' &&
+    origin === window.location.origin &&
+    ['localhost', '127.0.0.1'].includes(window.location.hostname),
+  );
+}
+
 export type BrowserNavigation = 'new-tab' | 'same-tab';
 
 /** True only when the shared frontend is running inside the native Tauri shell. */

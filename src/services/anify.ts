@@ -1,4 +1,5 @@
 import { useSettingsStore } from '@/stores/settingsStore';
+import { requireActiveProxyBaseUrl } from '@/services/nativePlaybackProxy';
 import type { AudioType, StreamSource, SubtitleTrack } from '@/types';
 
 /**
@@ -22,7 +23,7 @@ const API = 'https://api.anify.tv';
 const PREFERRED_PROVIDERS = ['anify', 'zoro', 'gogoanime', 'animepahe'];
 
 function proxyBase(): string {
-  return useSettingsStore.getState().proxyBaseUrl.replace(/\/$/, '');
+  return requireActiveProxyBaseUrl(useSettingsStore.getState().proxyBaseUrl);
 }
 
 async function getJson<T>(path: string): Promise<T> {

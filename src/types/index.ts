@@ -92,6 +92,10 @@ export interface SubtitleTrack {
   gatewayUrl?: string;
   gatewayStatus?: string;
   lang: string;
+  source?: 'provider' | 'opensubtitles';
+  format?: 'srt' | 'vtt' | 'ass' | 'ssa';
+  release?: string;
+  fileId?: number;
 }
 
 export interface ExtractResponse {

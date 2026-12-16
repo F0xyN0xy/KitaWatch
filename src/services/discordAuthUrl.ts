@@ -1,4 +1,4 @@
-import { WEB_APP_ORIGIN } from './platform.ts';
+import { isAllowedWebOAuthCallbackOrigin } from './platform.ts';
 
 export interface DiscordAuthCallback {
   code: string;
@@ -12,8 +12,11 @@ export function parseDiscordAuthCallback(rawUrl: string): DiscordAuthCallback | 
       url.protocol === 'kitawatch:' &&
       url.hostname === 'auth' &&
       url.searchParams.get('provider') === 'discord';
+    // Avoid evaluating browser/Tauri environment checks for a valid
+    // custom-protocol desktop callback (Node tests have no browser window).
     const isWebCallback =
-      url.origin === WEB_APP_ORIGIN &&
+      !isDesktopCallback &&
+      isAllowedWebOAuthCallbackOrigin(url.origin) &&
       url.searchParams.get('oauth_callback') === 'discord';
 
     if (!isDesktopCallback && !isWebCallback) return null;

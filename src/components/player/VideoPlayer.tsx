@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Artplayer from 'artplayer';
 import { invoke } from '@tauri-apps/api/core';
 import { isDesktopApp, openExternalUrl } from '@/services/platform';
 import { Download } from 'lucide-react';
 import Hls from 'hls.js';
-import type { StreamSource, SubtitleTrack } from '@/types';
-import { proxy, resolveApiUrl } from '@/services/api';
+import type { AudioType, StreamSource, SubtitleTrack } from '@/types';
+import { api, proxy, resolveApiUrl } from '@/services/api';
 import { useIntroSkip } from '@/hooks/useIntroSkip';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useHistoryStore } from '@/stores/historyStore';
@@ -17,32 +17,27 @@ import { peekAnimeInfo } from '@/services/info';
 import { classifySourceKind, isDirectMedia, subtitleFormat } from '@/services/sourceType';
 import { sanitizeSubtitleMarkup } from '@/services/subtitleMarkup';
 
-/* ASS subtitles via JASSub (libass WASM), loaded from CDN only when needed. */
+/* ASS subtitles via JASSub (libass WASM), loaded as an ES module only when needed. */
 const JASSUB_BASE = 'https://cdn.jsdelivr.net/npm/jassub@1/dist/';
 let jassubLoader: Promise<void> | null = null;
 
 function loadJassub(): Promise<void> {
   if (!jassubLoader) {
-    // jassub is not an npm dependency (it was never installed) 窶・load the
-    // UMD build from the CDN at runtime instead of importing it, so the
-    // bundler never has to resolve it. Failure rejects and the caller
-    // falls back to "no subtitles".
-    jassubLoader = new Promise<void>((resolve, reject) => {
+    jassubLoader = (async () => {
       const link = document.createElement('link');
       link.rel = 'stylesheet';
       link.href = `${JASSUB_BASE}jassub.css`;
       document.head.appendChild(link);
-      const script = document.createElement('script');
-      script.src = `${JASSUB_BASE}jassub.js`;
-      script.onload = () => resolve();
-      script.onerror = () => reject(new Error('jassub CDN load failed'));
-      document.head.appendChild(script);
-    }).then(() => {
-      const w = window as unknown as { JASSub?: unknown };
-      if (w.JASSub) {
-        (Artplayer as unknown as { JASSub: unknown }).JASSub = w.JASSub;
+
+      // JASSUB ships as an ES module. Loading it through a classic script tag
+      // causes "Cannot use import statement outside a module".
+      const module = await import(/* @vite-ignore */ `${JASSUB_BASE}jassub.js`);
+      const JASSub = module.default ?? module.JASSub ?? module.JASSUB;
+      if (typeof JASSub !== 'function') {
+        throw new Error('JASSUB module did not expose its constructor');
       }
-    });
+      (Artplayer as unknown as { JASSub: unknown }).JASSub = JASSub;
+    })();
   }
   return jassubLoader;
 }
@@ -69,9 +64,31 @@ function jassubPlugin(subUrl: string) {
   };
 }
 
+const SUBTITLE_LANGUAGE_NAMES: Record<string, string> = {
+  ar: 'Arabic', de: 'German', en: 'English', es: 'Spanish', fr: 'French',
+  hi: 'Hindi', it: 'Italian', ja: 'Japanese', ko: 'Korean', nl: 'Dutch',
+  pl: 'Polish', pt: 'Portuguese', ru: 'Russian', tr: 'Turkish', uk: 'Ukrainian',
+  zh: 'Chinese',
+};
+
+function subtitleLanguageCode(value: string): string {
+  const clean = value.trim().toLowerCase();
+  if (/^[a-z]{2}(?:-[a-z]{2})?$/.test(clean)) return clean.split('-')[0];
+  const entry = Object.entries(SUBTITLE_LANGUAGE_NAMES).find(
+    ([, name]) => name.toLowerCase() === clean,
+  );
+  return entry?.[0] ?? clean.slice(0, 2);
+}
+
+function subtitleLanguageLabel(code: string): string {
+  const clean = code.trim().toLowerCase();
+  return SUBTITLE_LANGUAGE_NAMES[clean] ?? clean.toUpperCase();
+}
+
 interface Props {
   source: StreamSource;
   animeId: string;
+  audio?: AudioType;
   episodeNumber: number;
   subtitles?: SubtitleTrack[];
   poster?: string;
@@ -270,6 +287,7 @@ function MediaPlayer({
   source,
   kind,
   animeId,
+  audio = 'sub',
   episodeNumber,
   subtitles,
   poster,
@@ -292,9 +310,14 @@ function MediaPlayer({
   const [subtitleSettingsHost, setSubtitleSettingsHost] = useState<HTMLElement | null>(null);
   const [subtitleSettingsOpen, setSubtitleSettingsOpen] = useState(false);
   const [selectedSubtitleIndex, setSelectedSubtitleIndex] = useState(0);
+  const [externalSubtitles, setExternalSubtitles] = useState<SubtitleTrack[]>([]);
+  const [subtitleSearchState, setSubtitleSearchState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [subtitleSearchRevision, setSubtitleSearchRevision] = useState(0);
+  const manualSubtitleSelectionRef = useRef(false);
   const [subtitleNotice, setSubtitleNotice] = useState('');
   const [downloadState, setDownloadState] = useState<{ busy: boolean; message: string }>({ busy: false, message: '' });
   const subtitleEnabled = useSettingsStore((s) => s.subtitleEnabled);
+  const preferredSubtitleLanguage = useSettingsStore((s) => s.preferredSubtitleLanguage);
   const subtitleFontSize = useSettingsStore((s) => s.subtitleFontSize);
   const subtitleColor = useSettingsStore((s) => s.subtitleColor);
   const subtitleFontFamily = useSettingsStore((s) => s.subtitleFontFamily);
@@ -314,12 +337,25 @@ function MediaPlayer({
   const latest = useRef({ subtitles, poster, source });
   latest.current = { subtitles, poster, source };
   const skips = useIntroSkip(animeId, episodeNumber);
+  const availableSubtitles = useMemo(
+    () => [...(subtitles ?? []), ...externalSubtitles],
+    [subtitles, externalSubtitles],
+  );
+  const preferredLanguageCode = preferredSubtitleLanguage === 'auto'
+    ? (navigator.language?.split('-')[0]?.toLowerCase() || 'en')
+    : preferredSubtitleLanguage.toLowerCase();
 
   useEffect(() => {
+    manualSubtitleSelectionRef.current = false;
     setSelectedSubtitleIndex(0);
     setSubtitleNotice('');
     setDownloadState({ busy: false, message: '' });
-  }, [source.url, source.gatewayUrl]);
+  }, [source.url, source.gatewayUrl, animeId, episodeNumber]);
+
+  useEffect(() => {
+    setExternalSubtitles([]);
+    setSubtitleSearchState('idle');
+  }, [animeId, episodeNumber]);
 
   const downloadEpisode = async () => {
     if (!isDesktopApp()) {
@@ -344,12 +380,12 @@ function MediaPlayer({
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    // `cancelled` guards every await below: if the source changed or the
-    // component unmounted while subtitles were downloading, the stale init
-    // must not create a player (it would leak, and could overwrite the new one).
+    const playbackInitStartedAt = performance.now();
+    let firstPlayingLogged = false;
+    // `cancelled` guards asynchronous subtitle/plugin callbacks if the source
+    // changes or the component unmounts while they are still running.
     let cancelled = false;
     let instance: Artplayer | null = null;
-    let subBlobUrl: string | null = null;
     // AniList progress should update when a viewer reaches 80% of an episode,
     // not only when the media emits its ended event.
     // Accumulate small forward-playback deltas and sync them incrementally.
@@ -380,42 +416,22 @@ function MediaPlayer({
 
     const sub = latest.current.subtitles?.[0];
     const subType = sub ? subtitleFormat(sub.url) : null;
-    const mediaUrl = source.gatewayUrl ? resolveApiUrl(source.gatewayUrl) : source.url;
 
-    const init = async () => {
-      // Subtitles: remote subtitle hosts are usually CORS-locked, and a failed
-      // subtitle fetch used to crash the entire player. Pull the first track
-      // into a blob URL (direct first, local proxy as fallback) so a failure
-      // just means "no subtitles" 窶・the video still plays.
-      if (sub && subType && subType !== 'ass') {
-        // Second candidate goes through the playback proxy (no host
-        // allowlist), not /cors 窶・subtitle CDNs like dragonatepizza.online
-        // rotate hosts exactly like segment CDNs do and would 403 on the
-        // /cors allowlist.
-        const primarySubtitleUrl = sub.gatewayUrl
-          ? resolveApiUrl(sub.gatewayUrl)
-          : sub.url;
-        const subtitleCandidates = isDesktopApp()
-          ? [primarySubtitleUrl, proxy.segment(sub.url, source.referer ?? '')]
-          : [primarySubtitleUrl];
-        for (const candidate of subtitleCandidates) {
-          try {
-            const res = await fetch(candidate);
-            if (res.ok) {
-              const safeText = sanitizeSubtitleMarkup(await res.text());
-              if (cancelled) return;
-              const blobType = subType === 'srt' ? 'application/x-subrip' : 'text/vtt';
-              subBlobUrl = URL.createObjectURL(new Blob([safeText], { type: blobType }));
-              break;
-            }
-          } catch {
-            /* try the next candidate */
-          }
-          if (cancelled) return;
-        }
-        if (!subBlobUrl && sub) setSubtitleNotice(`Could not load subtitles: ${sub.lang || 'default track'}.`);
-      }
+    // In desktop and local-browser development, prefer the Rust proxy over
+    // the hosted gateway. This avoids browser CORS failures on gateway URLs
+    // while keeping production web playback on the hosted relay.
+    const localMediaUrl = kind === 'hls'
+      ? proxy.m3u8(source.url, source.referer ?? '')
+      : source.url;
+    const mediaUrl = localMediaUrl !== source.url
+      ? localMediaUrl
+      : source.gatewayUrl
+        ? resolveApiUrl(source.gatewayUrl)
+        : source.url;
 
+    const init = () => {
+      // Create the player immediately. Subtitle retrieval runs independently in
+      // the subtitle effect below and must never block video startup.
       if (cancelled || !containerRef.current) return;
 
       const created = new Artplayer({
@@ -428,16 +444,14 @@ function MediaPlayer({
         theme: '#9333ea',
         screenshot: true,
         setting: true,
-        controls: latest.current.subtitles?.length
-          ? [{
-              name: 'kitawatch-subtitles',
-              index: 10,
-              position: 'right',
-              html: '<span style="font-size:12px;font-weight:700;letter-spacing:.02em">CC</span>',
-              tooltip: 'Subtitle settings',
-              click: () => setSubtitleSettingsOpen((open) => !open),
-            }]
-          : [],
+        controls: [{
+          name: 'kitawatch-subtitles',
+          index: 10,
+          position: 'right',
+          html: '<span style="font-size:12px;font-weight:700;letter-spacing:.02em">CC</span>',
+          tooltip: 'Subtitle settings',
+          click: () => setSubtitleSettingsOpen((open) => !open),
+        }],
         subtitleOffset: true,
         pip: true,
         fullscreen: true,
@@ -445,42 +459,42 @@ function MediaPlayer({
         aspectRatio: true,
         // KitaWatch handles shortcuts below so behavior is consistent across browsers.
         hotkey: false,
-        ...(subBlobUrl
-          ? {
-              subtitle: {
-                url: subBlobUrl,
-                type: (subType === 'srt' ? 'srt' : 'vtt') as 'srt' | 'vtt',
-                encoding: 'utf-8' as const,
-                // Formatting tags are allowed only after provider markup is sanitized.
-                escape: false,
-                style: {
-                  color: '#fff',
-                  fontSize: compact ? `${Math.min(subtitleFontSize, 18)}px` : `${subtitleFontSize}px`,
-                  textShadow: '0 0 5px #000',
-                },
-              },
-            }
-          : {}),
         customType: {
           m3u8: (video, url) => {
             // The hosted gateway already rewrites master/nested playlists and
             // signs every child resource. Use it first; desktop retains the
             // local proxy fallback while browsers try the direct URL.
             const activeSource = latest.current.source;
-            const finalUrl = activeSource.gatewayUrl
-              ? resolveApiUrl(activeSource.gatewayUrl)
-              : isDesktopApp()
-                ? proxy.m3u8(url, activeSource.referer ?? '')
+            const localUrl = proxy.m3u8(activeSource.url, activeSource.referer ?? '');
+            const finalUrl = localUrl !== activeSource.url
+              ? localUrl
+              : activeSource.gatewayUrl
+                ? resolveApiUrl(activeSource.gatewayUrl)
                 : url;
             if (Hls.isSupported()) {
               hlsRef.current?.destroy();
               const nextHls = new Hls({ maxBufferLength: 30, enableWorker: true });
               hlsRef.current = nextHls;
-              nextHls.loadSource(finalUrl);
-              nextHls.attachMedia(video);
+              nextHls.on(Hls.Events.MANIFEST_PARSED, () => {
+                console.info('[KitaWatch][playback-hls]', {
+                  event: 'manifest-parsed',
+                  provider: activeSource.provider ?? null,
+                  server: activeSource.server ?? null,
+                  elapsedMs: Math.round(performance.now() - playbackInitStartedAt),
+                });
+              });
               nextHls.on(Hls.Events.ERROR, (_e, data) => {
+                console.warn('[KitaWatch][playback-hls-error]', {
+                  provider: activeSource.provider ?? null,
+                  server: activeSource.server ?? null,
+                  fatal: data?.fatal ?? false,
+                  type: data?.type ?? null,
+                  details: data?.details ?? null,
+                });
                 if (data?.fatal && hlsRef.current === nextHls) fail();
               });
+              nextHls.loadSource(finalUrl);
+              nextHls.attachMedia(video);
             } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
               video.src = finalUrl;
             } else {
@@ -492,6 +506,13 @@ function MediaPlayer({
       instance = created;
       setArt(created);
       const player = created;
+      console.info('[KitaWatch][playback-player]', {
+        event: 'created',
+        provider: latest.current.source.provider ?? null,
+        server: latest.current.source.server ?? null,
+        mediaType: kind,
+        elapsedMs: Math.round(performance.now() - playbackInitStartedAt),
+      });
 
       // Use one predictable shortcut map instead of ArtPlayer's built-in hotkeys.
       // Only handle keys while the pointer or keyboard focus is inside this player.
@@ -579,9 +600,12 @@ function MediaPlayer({
         loadJassub()
           .then(() => {
             if (!cancelled) {
-              const subtitleUrl = sub.gatewayUrl
-                ? resolveApiUrl(sub.gatewayUrl)
-                : proxy.cors(sub.url);
+              const localSubtitleUrl = proxy.segment(sub.url, source.referer ?? '');
+              const subtitleUrl = localSubtitleUrl !== sub.url
+                ? localSubtitleUrl
+                : sub.gatewayUrl
+                  ? resolveApiUrl(sub.gatewayUrl)
+                  : proxy.cors(sub.url);
               player.plugins.add(jassubPlugin(subtitleUrl));
             }
           })
@@ -733,6 +757,33 @@ function MediaPlayer({
       flushPlaybackProgress = syncPlaybackProgress;
       flushPlaybackProgressRef.current = syncPlaybackProgress;
 
+      const onFirstPlaying = () => {
+        if (firstPlayingLogged) return;
+        firstPlayingLogged = true;
+        console.info('[KitaWatch][playback-player]', {
+          event: 'first-playing',
+          provider: latest.current.source.provider ?? null,
+          server: latest.current.source.server ?? null,
+          mediaType: kind,
+          timeToPlayingMs: Math.round(performance.now() - playbackInitStartedAt),
+        });
+      };
+      const onWaiting = () => {
+        console.debug('[KitaWatch][playback-player]', {
+          event: 'waiting',
+          provider: latest.current.source.provider ?? null,
+          server: latest.current.source.server ?? null,
+          currentTimeSeconds: Math.round(player.currentTime),
+        });
+      };
+      const onMediaError = () => {
+        console.warn('[KitaWatch][playback-media-error]', {
+          provider: latest.current.source.provider ?? null,
+          server: latest.current.source.server ?? null,
+          mediaErrorCode: player.video.error?.code ?? null,
+          mediaErrorMessage: player.video.error?.message ?? null,
+        });
+      };
       const onTime = () => {
         if (switchingRef.current) return;
         const currentTime = player.currentTime;
@@ -780,6 +831,9 @@ function MediaPlayer({
       const onSeeked = () => {
         lastObservedTime = player.currentTime;
       };
+      player.video.addEventListener('playing', onFirstPlaying);
+      player.video.addEventListener('waiting', onWaiting);
+      player.video.addEventListener('error', onMediaError);
       player.video.addEventListener('timeupdate', onTime);
       player.video.addEventListener('play', onPlay);
       player.video.addEventListener('pause', onStop);
@@ -787,6 +841,9 @@ function MediaPlayer({
       player.video.addEventListener('seeking', onSeeking);
       player.video.addEventListener('seeked', onSeeked);
       disposers.push(() => {
+        player.video.removeEventListener('playing', onFirstPlaying);
+        player.video.removeEventListener('waiting', onWaiting);
+        player.video.removeEventListener('error', onMediaError);
         player.video.removeEventListener('timeupdate', onTime);
         player.video.removeEventListener('play', onPlay);
         player.video.removeEventListener('pause', onStop);
@@ -813,8 +870,6 @@ function MediaPlayer({
       instance?.destroy(true);
       instance = null;
       setArt(null);
-      if (subBlobUrl) URL.revokeObjectURL(subBlobUrl);
-      subBlobUrl = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind]);
@@ -852,7 +907,14 @@ function MediaPlayer({
     progressCommittedRef.current = false;
     hlsRef.current?.destroy();
     hlsRef.current = null;
-    const nextUrl = source.gatewayUrl ? resolveApiUrl(source.gatewayUrl) : source.url;
+    const localNextUrl = kind === 'hls'
+      ? proxy.m3u8(source.url, source.referer ?? '')
+      : source.url;
+    const nextUrl = localNextUrl !== source.url
+      ? localNextUrl
+      : source.gatewayUrl
+        ? resolveApiUrl(source.gatewayUrl)
+        : source.url;
     void art.switchUrl(nextUrl).then(() => {
       if (switchSequence !== switchSequenceRef.current) return;
       currentEpisodeRef.current = nextEpisode;
@@ -912,11 +974,90 @@ function MediaPlayer({
     }
   }, [art, compact, subtitleEnabled, subtitleFontSize, subtitleColor, subtitleFontFamily, subtitleBold, subtitleOutline]);
 
+  // Search OpenSubtitles in the background when the selected source does not
+  // already provide the viewer's preferred language. Video startup never waits
+  // for this request; search results become additional selectable tracks.
+  useEffect(() => {
+    if (!subtitleEnabled) {
+      setSubtitleSearchState('idle');
+      return;
+    }
+
+    const providerPreferredIndex = (subtitles ?? []).findIndex(
+      (track) => subtitleLanguageCode(track.lang) === preferredLanguageCode,
+    );
+    if (providerPreferredIndex >= 0 && !manualSubtitleSelectionRef.current) {
+      setSelectedSubtitleIndex(providerPreferredIndex);
+    }
+    if (providerPreferredIndex >= 0 && subtitleSearchRevision === 0) {
+      setExternalSubtitles([]);
+      setSubtitleSearchState('ready');
+      return;
+    }
+
+    let cancelled = false;
+    setSubtitleSearchState('loading');
+    void api.searchSubtitles(animeId, episodeNumber, audio).then((response) => {
+      if (cancelled) return;
+      const tracks: SubtitleTrack[] = response.results.map((result) => ({
+        url: resolveApiUrl(`/subtitles/${result.fileId}/content`),
+        lang: subtitleLanguageLabel(result.language),
+        source: 'opensubtitles',
+        format: 'srt',
+        release: result.release,
+        fileId: result.fileId,
+      }));
+      setExternalSubtitles(tracks);
+      setSubtitleSearchState('ready');
+
+      if (!manualSubtitleSelectionRef.current && providerPreferredIndex < 0 && tracks.length > 0) {
+        const preferredIndex = response.results.findIndex(
+          (result) =>
+            subtitleLanguageCode(result.language) === preferredLanguageCode &&
+            (result.episodeMatch || result.score >= 30),
+        );
+        const englishIndex = response.results.findIndex(
+          (result) =>
+            subtitleLanguageCode(result.language) === 'en' &&
+            (result.episodeMatch || result.score >= 30),
+        );
+        const selected = preferredIndex >= 0 ? preferredIndex : englishIndex;
+        if (selected >= 0) {
+          setSelectedSubtitleIndex((subtitles?.length ?? 0) + selected);
+        } else if (!subtitles?.length) {
+          // Keep unverified candidates available for manual selection, but do
+          // not automatically apply a subtitle with a weak episode match.
+          setSelectedSubtitleIndex(-1);
+        }
+      }
+    }).catch((error: unknown) => {
+      if (cancelled) return;
+      console.warn('[KitaWatch] OpenSubtitles search failed:', error);
+      setSubtitleSearchState('error');
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    animeId,
+    episodeNumber,
+    audio,
+    preferredLanguageCode,
+    subtitleEnabled,
+    subtitles,
+    source.url,
+    source.gatewayUrl,
+    subtitleSearchRevision,
+  ]);
+
   // Keep the live player in sync when the app moves between full-page and
   // floating mini-player mode without rebuilding the video element.
   useEffect(() => {
     if (!art) return;
-    art.setting.show = !compact;
+    // Do not open the settings panel when entering normal player mode.
+    // Only close it when switching into compact mode.
+    if (compact) art.setting.show = false;
 
     const playerElement = art.template.$player;
     const settingsControl =
@@ -933,26 +1074,32 @@ function MediaPlayer({
   // with providers whose subtitle host blocks CORS.
   // ArtPlayer's switch API accepts URL + format, not a third language arg.
   useEffect(() => {
-    if (!art || !subtitles?.length) return;
-    const track = subtitles[selectedSubtitleIndex];
+    if (!art || !availableSubtitles.length) return;
+    const track = availableSubtitles[selectedSubtitleIndex];
     if (!track) return;
-    const type = subtitleFormat(track.url);
-    if (type === 'ass') {
+    const type = track.format ?? subtitleFormat(track.url);
+    if (type === 'ass' || type === 'ssa') {
       if (selectedSubtitleIndex !== 0) setSubtitleNotice('Switching to another ASS/SSA track is not supported yet.');
       return;
     }
     let cancelled = false;
     let blobUrl: string | null = null;
+    let activeController: AbortController | null = null;
     const loadTrack = async () => {
       const primarySubtitleUrl = track.gatewayUrl
         ? resolveApiUrl(track.gatewayUrl)
         : track.url;
-      const subtitleCandidates = isDesktopApp()
-        ? [primarySubtitleUrl, proxy.segment(track.url, source.referer ?? '')]
+      const localSubtitleUrl = track.source === 'opensubtitles'
+        ? track.url
+        : proxy.segment(track.url, source.referer ?? '');
+      const subtitleCandidates = localSubtitleUrl !== track.url
+        ? [localSubtitleUrl, primarySubtitleUrl]
         : [primarySubtitleUrl];
       for (const candidate of subtitleCandidates) {
+        activeController = new AbortController();
+        const timeoutId = window.setTimeout(() => activeController?.abort(), 4000);
         try {
-          const response = await fetch(candidate);
+          const response = await fetch(candidate, { signal: activeController.signal });
           if (!response.ok) continue;
           const safeText = sanitizeSubtitleMarkup(await response.text());
           if (cancelled) return;
@@ -969,7 +1116,10 @@ function MediaPlayer({
           setSubtitleNotice('');
           return;
         } catch {
-          // Try the proxy fallback after a direct CORS/network failure.
+          // Try the proxy fallback after a direct CORS/network failure or timeout.
+        } finally {
+          window.clearTimeout(timeoutId);
+          activeController = null;
         }
         if (cancelled) return;
       }
@@ -978,14 +1128,15 @@ function MediaPlayer({
     void loadTrack();
     return () => {
       cancelled = true;
+      activeController?.abort();
       if (blobUrl) URL.revokeObjectURL(blobUrl);
     };
-  }, [art, subtitles, selectedSubtitleIndex]);
+  }, [art, availableSubtitles, selectedSubtitleIndex]);
 
   // Mount subtitle controls inside ArtPlayer's fullscreen subtree.
   useEffect(() => {
     const playerElement = art?.template.$player;
-    if (compact || !playerElement || !subtitles?.length) {
+    if (compact || !playerElement) {
       setSubtitleSettingsHost(null);
       return;
     }
@@ -997,7 +1148,7 @@ function MediaPlayer({
       setSubtitleSettingsHost(null);
       host.remove();
     };
-  }, [art, compact, subtitles?.length]);
+  }, [art, compact]);
 
   // intro/outro skip buttons (AniSkip data). Only visible while the
   // playhead is inside the skip window 窶・no permanent button clutter.
@@ -1069,7 +1220,7 @@ function MediaPlayer({
           )}
         </div>
       )}
-      {!compact && subtitleSettingsHost && subtitles && subtitles.length > 0 && subtitleSettingsOpen && createPortal(
+      {!compact && subtitleSettingsHost && subtitleSettingsOpen && createPortal(
         <div className="pointer-events-auto absolute bottom-12 right-3 z-[100]">
             <div className="w-72 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl bg-black/90 p-4 text-sm text-white shadow-2xl ring-1 ring-white/20">
               <label className="flex items-center justify-between gap-3">
@@ -1079,13 +1230,20 @@ function MediaPlayer({
               <label className="flex flex-col gap-1">
                 <span className="text-xs text-zinc-300">Subtitle track</span>
                 <select
-                  value={selectedSubtitleIndex}
-                  onChange={(event) => { setSelectedSubtitleIndex(Number(event.target.value)); setSubtitleNotice(''); }}
-                  className="w-full rounded-md bg-zinc-800 px-2 py-2 text-white"
+                  value={availableSubtitles.length ? selectedSubtitleIndex : -1}
+                  disabled={availableSubtitles.length === 0}
+                  onChange={(event) => {
+                    manualSubtitleSelectionRef.current = true;
+                    setSelectedSubtitleIndex(Number(event.target.value));
+                    setSubtitleNotice('');
+                  }}
+                  className="w-full rounded-md bg-zinc-800 px-2 py-2 text-white disabled:opacity-50"
                 >
-                  {subtitles.map((track, index) => (
+                  {availableSubtitles.length === 0 && <option value={-1}>No subtitle tracks found</option>}
+                  {availableSubtitles.length > 0 && selectedSubtitleIndex < 0 && <option value={-1}>Choose a subtitle…</option>}
+                  {availableSubtitles.map((track, index) => (
                     <option key={`${track.url}-${index}`} value={index}>
-                      {track.lang || `Subtitle ${index + 1}`}{index === 0 ? ' (default)' : ''}
+                      {track.lang || `Subtitle ${index + 1}`}{track.release ? ` — ${track.release}` : ''}
                     </option>
                   ))}
                 </select>
@@ -1116,6 +1274,11 @@ function MediaPlayer({
                 <span>Dark text outline</span>
                 <input type="checkbox" checked={subtitleOutline} onChange={(event) => setSubtitleOutline(event.target.checked)} />
               </label>
+              {subtitleSearchState === 'loading' && <p role="status" className="text-xs text-zinc-400">Searching OpenSubtitles…</p>}
+              {subtitleSearchState === 'error' && <p role="status" className="text-xs text-amber-300">External subtitle search is unavailable. Check the API configuration or try again.</p>}
+              {subtitleSearchState === 'ready' && externalSubtitles.length > 0 && <p className="text-xs text-zinc-500">{externalSubtitles.length} additional OpenSubtitles track(s) found.</p>}
+              {subtitleSearchState === 'ready' && externalSubtitles.length === 0 && availableSubtitles.length === 0 && <p className="text-xs text-zinc-500">No matching subtitle tracks were found.</p>}
+              <button type="button" onClick={() => setSubtitleSearchRevision((value) => value + 1)} disabled={subtitleSearchState === 'loading' || !subtitleEnabled} className="text-xs text-accent-300 hover:text-accent-200 disabled:opacity-50">Search external subtitles again</button>
               {subtitleNotice && <p role="status" className="text-xs text-amber-300">{subtitleNotice}</p>}
             </div>
         </div>,

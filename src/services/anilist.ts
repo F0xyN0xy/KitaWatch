@@ -1,6 +1,7 @@
 import type { AnimeInfo, AnimeSummary } from '@/types';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { DEFAULT_REDIRECT } from '@/stores/authStore';
+import { getOAuthRedirectUri, openExternalUrl } from '@/services/platform';
 
 const API_URL = 'https://graphql.anilist.co';
 /** Public OAuth client ID — identifies the app; users still log in with THEIR account. */
@@ -409,16 +410,14 @@ export const anilist = {
 
 /** Open the AniList authorize page in the system browser. */
 export async function startAniListOAuth(): Promise<void> {
-  // Desktop apps cannot keep a client secret confidential. AniList recommends
-  // the implicit grant for public clients; the token returns in the redirect fragment.
-  const url =
-    `${OAUTH_AUTHORIZE}?client_id=${encodeURIComponent(ANILIST_CLIENT_ID)}&response_type=token`;
-  try {
-    const { openUrl } = await import('@tauri-apps/plugin-opener');
-    await openUrl(url);
-  } catch {
-    window.open(url, '_blank', 'noopener'); // browser-only dev fallback
-  }
+  // Public clients use the implicit grant. Explicitly supply the callback so
+  // browser development returns to localhost while desktop returns via the
+  // production page's registered kitawatch:// deep link.
+  const authorizeUrl = new URL(OAUTH_AUTHORIZE);
+  authorizeUrl.searchParams.set('client_id', ANILIST_CLIENT_ID);
+  authorizeUrl.searchParams.set('redirect_uri', getOAuthRedirectUri('anilist'));
+  authorizeUrl.searchParams.set('response_type', 'token');
+  await openExternalUrl(authorizeUrl.toString(), 'same-tab');
 }
 
 /**
