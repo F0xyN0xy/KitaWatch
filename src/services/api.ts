@@ -49,6 +49,33 @@ interface UnifiedWatchResponse {
   durationMs?: number;
 }
 
+interface SubtitleSearchResult {
+  fileId: number;
+  language: string;
+  release: string;
+  fileName: string;
+  downloadCount: number;
+  ratings: number;
+  trusted: boolean;
+  hearingImpaired: boolean;
+  aiTranslated: boolean;
+  machineTranslated: boolean;
+  fps?: number | null;
+  episodeMatch: boolean;
+  score: number;
+  source: string;
+}
+
+interface SubtitleSearchResponse {
+  provider: string;
+  title: string;
+  episode: number;
+  languages: string[];
+  audio: AudioType;
+  results: SubtitleSearchResult[];
+  total: number;
+}
+
 export class ApiError extends Error {
   status?: number;
 
@@ -513,6 +540,14 @@ export const api = {
     pagedAnime(`/anime/anime/${id}/recommendations`, { page }),
   episodes: (id: number | string, episode = 1) =>
     loadEpisodes(Number(id), Math.max(1, Number(episode) || 1)),
+
+  /** Search external subtitles without exposing the OpenSubtitles key to clients. */
+  searchSubtitles: (anilistId: number | string, episode: number, audio: AudioType = 'sub') =>
+    request<SubtitleSearchResponse>(
+      '/subtitles/search',
+      { anilist_id: Number(anilistId), episode, audio, limit: 40 },
+      10_000,
+    ),
 
   // Streaming
   extract: (query: number | string, episode: number, audio: AudioType = 'sub') =>
