@@ -1,7 +1,7 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
 import type { Session, User } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { parseDiscordAuthCallback } from '@/services/discordAuthUrl';
+import { DISCORD_REDIRECT_URI, openExternalUrl } from '@/services/platform';
 import {
   discordAvatarUrl,
   discordIdentityFromApiProfile,
@@ -78,7 +78,7 @@ export async function startDiscordOAuth(): Promise<void> {
   const { data, error } = await client.auth.signInWithOAuth({
     provider: 'discord',
     options: {
-      redirectTo: 'https://kitawatch.free.nf/?oauth_callback=discord',
+      redirectTo: DISCORD_REDIRECT_URI,
       scopes: 'identify',
       skipBrowserRedirect: true,
     },
@@ -86,7 +86,7 @@ export async function startDiscordOAuth(): Promise<void> {
 
   if (error) throw error;
   if (!data.url) throw new Error('Supabase did not return a Discord authorization URL.');
-  await openUrl(data.url);
+  await openExternalUrl(data.url, 'same-tab');
 }
 
 export async function completeDiscordOAuth(rawUrl: string): Promise<boolean> {

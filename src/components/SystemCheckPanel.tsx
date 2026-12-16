@@ -3,6 +3,7 @@ import { Activity, CheckCircle2, CircleAlert, CircleX, RefreshCw, Wrench } from 
 import Button from '@/components/ui/Button';
 import { api } from '@/services/api';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { isDesktopApp } from '@/services/platform';
 
 type Status = 'checking' | 'pass' | 'warning' | 'fail';
 type Check = {
@@ -40,6 +41,7 @@ export default function SystemCheckPanel() {
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
 
   const runChecks = useCallback(async () => {
+    const desktop = isDesktopApp();
     setRunning(true);
     setChecks([
       platformCheck(),
@@ -47,24 +49,26 @@ export default function SystemCheckPanel() {
       { id: 'watch-providers', label: 'Unified watch providers', detail: 'Checking the watch-provider adapter status…', status: 'checking' },
       { id: 'anivexa', label: 'Hosted Anivexa adapter', detail: 'Checking the Anivexa health endpoint…', status: 'checking' },
       { id: 'gateway', label: 'Hosted playback gateway', detail: 'Checking signed playback relay configuration…', status: 'checking' },
-      { id: 'proxy', label: 'Local playback proxy', detail: 'Checking the local playback proxy sidecar…', status: 'checking' },
+      ...(desktop ? [{ id: 'proxy', label: 'Local playback proxy', detail: 'Checking the local playback proxy…', status: 'checking' as const }] : []),
     ]);
 
-    const os = platformCheck();
-    const results = await Promise.allSettled([
-      api.providersStatus(),
-      api.watchProvidersStatus(),
-      api.anivexaHealthStatus(),
-      api.playbackGatewayStatus(),
-      fetch(`${proxyBaseUrl.replace(/\/$/, '')}/openapi.json`, { signal: AbortSignal.timeout(5000) }),
+    const proxyPromise = desktop
+      ? fetch(`${proxyBaseUrl.replace(/\/$/, '')}/openapi.json`, { signal: AbortSignal.timeout(5000) })
+      : null;
+
+    const [results, proxyResults] = await Promise.all([
+      Promise.allSettled([
+        api.providersStatus(),
+        api.watchProvidersStatus(),
+        api.anivexaHealthStatus(),
+        api.playbackGatewayStatus(),
+      ]),
+      proxyPromise ? Promise.allSettled([proxyPromise]) : Promise.resolve([]),
     ]);
 
-    const apiResult = results[0];
-    const watchProvidersResult = results[1];
-    const anivexaHealthResult = results[2];
-    const gatewayResult = results[3];
-    const proxyResult = results[4];
-    const next: Check[] = [os];
+    const [apiResult, watchProvidersResult, anivexaHealthResult, gatewayResult] = results;
+    const proxyResult = proxyResults[0];
+    const next: Check[] = [platformCheck()];
 
     if (apiResult.status === 'fulfilled') {
       next.push({
@@ -128,9 +132,11 @@ export default function SystemCheckPanel() {
       next.push({
         id: 'gateway',
         label: 'Hosted playback gateway',
-        detail: 'The hosted relay is not enabled. Playback may still use the local proxy for sources without gateway URLs.',
+        detail: desktop
+          ? 'The hosted relay is not enabled. Playback may still use the local proxy for sources without gateway URLs.'
+          : 'The hosted relay is not enabled. Browser playback requires a signed hosted gateway URL for cross-origin media.',
         status: 'warning',
-        fix: 'Configure PLAYBACK_SIGNING_SECRET and PLAYBACK_ALLOWED_HOSTS on the hosted KitaWatch API before removing the local proxy.',
+        fix: 'Configure PLAYBACK_SIGNING_SECRET and PLAYBACK_ALLOWED_HOSTS on the hosted KitaWatch API before relying on browser playback.',
       });
     } else {
       next.push({
@@ -138,28 +144,32 @@ export default function SystemCheckPanel() {
         label: 'Hosted playback gateway',
         detail: gatewayResult.reason instanceof Error ? gatewayResult.reason.message : 'Could not read hosted gateway status.',
         status: 'warning',
-        fix: 'The local proxy remains the fallback. Check the hosted API if gateway playback is expected.',
+        fix: desktop
+          ? 'The local proxy remains the fallback. Check the hosted API if gateway playback is expected.'
+          : 'Browser playback depends on the hosted gateway. Check the hosted API and its playback relay configuration.',
       });
     }
 
-    if (proxyResult.status === 'fulfilled' && proxyResult.value.ok) {
-      next.push({
-        id: 'proxy',
-        label: 'Local playback proxy',
-        detail: 'The local playback proxy sidecar responded to its OpenAPI endpoint.',
-        status: 'pass',
-      });
-    } else {
-      const detail = proxyResult.status === 'rejected'
-        ? (proxyResult.reason instanceof Error ? proxyResult.reason.message : 'The proxy request failed.')
-        : `Proxy returned HTTP ${proxyResult.value.status}.`;
-      next.push({
-        id: 'proxy',
-        label: 'Local playback proxy',
-        detail,
-        status: 'fail',
-        fix: 'Restart KitaWatch and check that the local proxy on port 8001 starts. Use Copy debug report for sidecar and port diagnostics.',
-      });
+    if (proxyResult) {
+      if (proxyResult.status === 'fulfilled' && proxyResult.value.ok) {
+        next.push({
+          id: 'proxy',
+          label: 'Local playback proxy',
+          detail: 'The local playback proxy responded to its OpenAPI endpoint.',
+          status: 'pass',
+        });
+      } else {
+        const detail = proxyResult.status === 'rejected'
+          ? (proxyResult.reason instanceof Error ? proxyResult.reason.message : 'The proxy request failed.')
+          : `Proxy returned HTTP ${proxyResult.value.status}.`;
+        next.push({
+          id: 'proxy',
+          label: 'Local playback proxy',
+          detail,
+          status: 'fail',
+          fix: 'Restart KitaWatch and check that the local proxy starts. Use Copy debug report for sidecar and port diagnostics.',
+        });
+      }
     }
 
     setChecks(next);

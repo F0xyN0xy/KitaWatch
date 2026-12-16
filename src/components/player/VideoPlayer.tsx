@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Artplayer from 'artplayer';
 import { invoke } from '@tauri-apps/api/core';
+import { isDesktopApp, openExternalUrl } from '@/services/platform';
 import { Download } from 'lucide-react';
 import Hls from 'hls.js';
 import type { StreamSource, SubtitleTrack } from '@/types';
@@ -130,12 +131,7 @@ function createPlaybackUuid(): string {
 const FRAME_CLASS = 'relative w-full overflow-hidden rounded-xl bg-black ring-1 ring-white/10';
 
 async function openExternal(url: string) {
-  try {
-    const { openUrl } = await import('@tauri-apps/plugin-opener');
-    await openUrl(url);
-  } catch {
-    window.open(url, '_blank', 'noopener,noreferrer');
-  }
+  await openExternalUrl(url);
 }
 
 /* ---------------------------------------------------------------------- */
@@ -326,6 +322,10 @@ function MediaPlayer({
   }, [source.url, source.gatewayUrl]);
 
   const downloadEpisode = async () => {
+    if (!isDesktopApp()) {
+      setDownloadState({ busy: false, message: 'Episode downloads are only available in the desktop app.' });
+      return;
+    }
     if (kind !== 'mp4' || downloadState.busy) return;
     setDownloadState({ busy: true, message: 'Downloading窶ｦ' });
     try {
@@ -395,10 +395,10 @@ function MediaPlayer({
         const primarySubtitleUrl = sub.gatewayUrl
           ? resolveApiUrl(sub.gatewayUrl)
           : sub.url;
-        for (const candidate of [
-          primarySubtitleUrl,
-          proxy.segment(sub.url, source.referer ?? ''),
-        ]) {
+        const subtitleCandidates = isDesktopApp()
+          ? [primarySubtitleUrl, proxy.segment(sub.url, source.referer ?? '')]
+          : [primarySubtitleUrl];
+        for (const candidate of subtitleCandidates) {
           try {
             const res = await fetch(candidate);
             if (res.ok) {
@@ -464,12 +464,14 @@ function MediaPlayer({
         customType: {
           m3u8: (video, url) => {
             // The hosted gateway already rewrites master/nested playlists and
-            // signs every child resource. Use it first; keep the local proxy as
-            // a migration fallback for streams not yet accepted by the gateway.
+            // signs every child resource. Use it first; desktop retains the
+            // local proxy fallback while browsers try the direct URL.
             const activeSource = latest.current.source;
             const finalUrl = activeSource.gatewayUrl
               ? resolveApiUrl(activeSource.gatewayUrl)
-              : proxy.m3u8(url, activeSource.referer ?? '');
+              : isDesktopApp()
+                ? proxy.m3u8(url, activeSource.referer ?? '')
+                : url;
             if (Hls.isSupported()) {
               hlsRef.current?.destroy();
               const nextHls = new Hls({ maxBufferLength: 30, enableWorker: true });
@@ -945,10 +947,10 @@ function MediaPlayer({
       const primarySubtitleUrl = track.gatewayUrl
         ? resolveApiUrl(track.gatewayUrl)
         : track.url;
-      for (const candidate of [
-        primarySubtitleUrl,
-        proxy.segment(track.url, source.referer ?? ''),
-      ]) {
+      const subtitleCandidates = isDesktopApp()
+        ? [primarySubtitleUrl, proxy.segment(track.url, source.referer ?? '')]
+        : [primarySubtitleUrl];
+      for (const candidate of subtitleCandidates) {
         try {
           const response = await fetch(candidate);
           if (!response.ok) continue;
@@ -1045,7 +1047,7 @@ function MediaPlayer({
   return (
     <div className={FRAME_CLASS}>
       <div ref={containerRef} className="aspect-video w-full" />
-      {!compact && kind === 'mp4' && (
+      {!compact && isDesktopApp() && kind === 'mp4' && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/5 bg-ink-900 px-3 py-2">
           <button
             type="button"

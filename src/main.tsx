@@ -1,6 +1,7 @@
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App';
+import OAuthCallbackHandler from '@/components/auth/OAuthCallbackHandler';
 import './styles/globals.css';
 
 if (import.meta.env.DEV && typeof performance !== 'undefined') {
@@ -14,6 +15,7 @@ if (import.meta.env.DEV && typeof performance !== 'undefined') {
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <BrowserRouter>
+    <OAuthCallbackHandler />
     <App />
   </BrowserRouter>,
 );
