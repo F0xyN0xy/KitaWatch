@@ -40,6 +40,24 @@ def test_cloudflare_pages_origin_receives_cors_header():
     assert response.headers["access-control-allow-origin"] == "https://kitawatch.foxynoxy.de"
 
 
+def test_cloudflare_pages_origin_receives_cors_header_on_gateway_errors(monkeypatch):
+    monkeypatch.setenv("PLAYBACK_SIGNING_SECRET", "x" * 40)
+    monkeypatch.setenv("PLAYBACK_ALLOWED_HOSTS", "cdn.example")
+
+    response = TestClient(app).get(
+        "/playback/not-a-valid-token",
+        headers={"Origin": "https://kitawatch.foxynoxy.de"},
+    )
+
+    assert response.status_code == 403
+    assert response.headers["access-control-allow-origin"] == "https://kitawatch.foxynoxy.de"
+    assert response.headers["x-kitawatch-playback-error"] == "token-validation"
+    assert response.headers["access-control-expose-headers"] == (
+        "Accept-Ranges, Content-Length, Content-Range, ETag, Last-Modified, "
+        "X-KitaWatch-Playback-Error, X-KitaWatch-Upstream-Status"
+    )
+
+
 def test_playback_head_falls_back_to_one_byte_get_when_upstream_rejects_head(monkeypatch):
     import httpx
     from unittest.mock import AsyncMock
