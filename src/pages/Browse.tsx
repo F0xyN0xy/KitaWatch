@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import PageContainer from '@/components/layout/PageContainer';
 import AnimeGrid from '@/components/anime/AnimeGrid';
@@ -33,21 +33,40 @@ export default function Browse() {
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const scrollRef = useRef<HTMLElement | null>(null);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
+  const loadingMoreRef = useRef(false);
+  const filterResetPendingRef = useRef(false);
 
   useEffect(() => {
     api.genres().then(setGenres).catch(() => setGenres([]));
   }, []);
 
   useEffect(() => {
+    filterResetPendingRef.current = true;
+    loadingMoreRef.current = false;
+    setLoadingMore(false);
+    setLoading(true);
     setPage(1);
     setItems([]);
+    setHasNext(false);
+    setError(null);
   }, [q, sort, genre]);
 
   useEffect(() => {
+    // When filters change while on a later page, skip the stale page number.
+    // The reset effect above will trigger a clean page-one request instead.
+    if (filterResetPendingRef.current) {
+      filterResetPendingRef.current = false;
+      if (page !== 1) return;
+    }
+
     let cancelled = false;
     setError(null);
     if (page === 1) setLoading(true);
-    else setLoadingMore(true);
+    else {
+      loadingMoreRef.current = true;
+      setLoadingMore(true);
+    }
 
     const sortCfg = SORTS.find((s) => s.key === sort)!;
     const fetcher = q
@@ -73,12 +92,37 @@ export default function Browse() {
         if (cancelled) return;
         setLoading(false);
         setLoadingMore(false);
+        loadingMoreRef.current = false;
       });
 
     return () => {
       cancelled = true;
     };
   }, [q, sort, genre, page, retryKey]);
+
+  const loadMore = useCallback(() => {
+    if (!hasNext || loading || loadingMoreRef.current) return;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    setPage((current) => current + 1);
+  }, [hasNext, loading]);
+
+  // Fetch the next page shortly before the user reaches the end of the grid.
+  // The explicit button below remains as a keyboard/accessibility fallback.
+  useEffect(() => {
+    const target = loadMoreRef.current;
+    const root = scrollRef.current;
+    if (!target || !root || !hasNext || loading || loadingMore || error) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) loadMore();
+      },
+      { root, rootMargin: '700px 0px' },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [hasNext, loading, loadingMore, error, loadMore, items.length]);
 
   const updateParams = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(searchParams);
@@ -171,14 +215,12 @@ export default function Browse() {
             <AnimeGrid items={items} scrollElement={scrollRef} />
           )}
           {items.length > 0 && hasNext && (
-            <div className="flex justify-center pt-2">
-              <Button
-                variant="outline"
-                onClick={() => setPage((p) => p + 1)}
-                disabled={loadingMore}
-              >
+            <div className="flex flex-col items-center gap-2 pt-2">
+              <div ref={loadMoreRef} className="h-1 w-full" aria-hidden="true" />
+              <Button variant="outline" onClick={loadMore} disabled={loadingMore}>
                 {loadingMore ? 'Loading...' : 'Load more'}
               </Button>
+              <p className="text-xs text-zinc-500">More results also load automatically as you scroll.</p>
             </div>
           )}
         </>

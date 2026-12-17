@@ -341,7 +341,7 @@ const jikanEpisodePageCache = new Map<string, Promise<EpisodeSummary[]>>();
 function providerEpisodesFor(id: number): Promise<EpisodeSummary[]> {
   const cached = providerEpisodeCache.get(id);
   if (cached) return cached;
-  const pending = request<unknown>(`/episodes/unified/${id}`)
+  const pending = request<unknown>(`/episodes/unified/${id}`, undefined, 65_000)
     .then(adaptEpisodes)
     .finally(() => {
       // This map is for in-flight request deduplication, not a permanent cache.

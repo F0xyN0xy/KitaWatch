@@ -133,6 +133,23 @@ export default function Detail() {
     s.entries.find((x) => x.animeId === Number(id))?.episode,
   );
 
+  // AniList-direct recommendations (covers guaranteed); Kuhi as fallback
+  const recommendations = useApi<AnimeSummary[]>(
+    () =>
+      id
+        ? anilist
+            .recommendations(id)
+            .catch(() => api.recommendations(id, 1).then((r) => r.results))
+        : Promise.resolve([]),
+    [id],
+  );
+
+  // Franchise seasons/parts — sequel, prequel, side story etc. (AniList-direct)
+  const relations = useApi(
+    () => (id ? anilist.related(id).catch(() => []) : Promise.resolve([])),
+    [id],
+  );
+
   const handleToggleFavorite = (anime: AnimeSummary) => {
     toggleFavorite(anime);
     const token = useAuthStore.getState().accessToken;
@@ -167,6 +184,13 @@ export default function Detail() {
         (ep) => [ep.number, ep] as const,
       ),
     );
+    // AniList can provide episode stills directly; render them immediately
+    // while the slower unified provider catalogue is still loading.
+    for (const ep of a?.streamingEpisodes ?? []) {
+      if (a?.totalEpisodes && ep.number > a.totalEpisodes) continue;
+      if (a?.nextAiringEpisode && ep.number >= a.nextAiringEpisode) continue;
+      merged.set(ep.number, { ...merged.get(ep.number), ...ep, number: ep.number });
+    }
     for (const ep of episodeMetadata.data ?? []) {
       if (a?.totalEpisodes && ep.number > a.totalEpisodes) continue;
       if (a?.nextAiringEpisode && ep.number >= a.nextAiringEpisode) continue;
@@ -174,23 +198,6 @@ export default function Detail() {
     }
     return [...merged.values()].sort((left, right) => left.number - right.number);
   })();
-
-  // AniList-direct recommendations (covers guaranteed); Kuhi as fallback
-  const recommendations = useApi<AnimeSummary[]>(
-    () =>
-      id
-        ? anilist
-            .recommendations(id)
-            .catch(() => api.recommendations(id, 1).then((r) => r.results))
-        : Promise.resolve([]),
-    [id],
-  );
-
-  // Franchise seasons/parts — sequel, prequel, side story etc. (AniList-direct)
-  const relations = useApi(
-    () => (id ? anilist.related(id).catch(() => []) : Promise.resolve([])),
-    [id],
-  );
 
   return (
     <PageContainer className="!space-y-0 !p-0">

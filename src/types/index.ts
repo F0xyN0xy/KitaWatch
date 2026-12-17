@@ -37,6 +37,8 @@ export interface SpotlightAnime extends AnimeSummary {
 }
 
 export interface AnimeInfo extends AnimeSummary {
+  /** Episode artwork exposed directly by AniList when available. */
+  streamingEpisodes?: EpisodeSummary[];
   synopsis?: string;
   releaseDate?: string;
   studios?: string[];

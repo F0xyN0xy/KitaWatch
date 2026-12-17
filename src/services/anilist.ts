@@ -1,4 +1,4 @@
-import type { AnimeInfo, AnimeSummary } from '@/types';
+import type { AnimeInfo, AnimeSummary, EpisodeSummary } from '@/types';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { DEFAULT_REDIRECT } from '@/stores/authStore';
 import { isDesktopApp, openExternalUrl } from '@/services/platform';
@@ -134,6 +134,7 @@ query ($id: Int) {
     season
     seasonYear
     episodes
+    streamingEpisodes { title thumbnail }
     isAdult
     nextAiringEpisode { episode airingAt }
     startDate { year month day }
@@ -230,10 +231,42 @@ interface RawMedia {
   season?: string;
   seasonYear?: number | null;
   episodes?: number | null;
+  streamingEpisodes?: Array<{ title?: string | null; thumbnail?: string | null }> | null;
   isAdult?: boolean;
   nextAiringEpisode?: { episode?: number | null; airingAt?: number | null } | null;
   startDate?: { year?: number | null };
   studios?: { nodes?: { name?: string }[] };
+}
+
+/** Convert AniList's optional streaming-episode entries into numbered artwork. */
+function mapStreamingEpisodes(
+  entries: RawMedia['streamingEpisodes'],
+): EpisodeSummary[] {
+  if (!Array.isArray(entries)) return [];
+
+  const byNumber = new Map<number, EpisodeSummary>();
+  for (const entry of entries) {
+    const rawTitle = entry.title?.trim() ?? '';
+    const match = rawTitle.match(/(?:^|\b)(?:episode|ep\.?)\s*#?(\d+)\b/i) ??
+      rawTitle.match(/^\s*#?(\d+)\b/);
+    const number = Number(match?.[1]);
+    if (!Number.isSafeInteger(number) || number <= 0) continue;
+
+    const thumbnail = entry.thumbnail?.trim();
+    const title = rawTitle
+      .replace(/^\s*(?:(?:episode|ep\.?)\s*#?\d+|#?\d+)\s*(?:[-:–—.]|$)\s*/i, '')
+      .trim();
+    const previous = byNumber.get(number);
+    byNumber.set(number, {
+      number,
+      title: title || previous?.title,
+      thumbnail: thumbnail && /^https:\/\//i.test(thumbnail)
+        ? thumbnail
+        : previous?.thumbnail,
+    });
+  }
+
+  return [...byNumber.values()].sort((a, b) => a.number - b.number);
 }
 
 /** Full anime metadata, straight from AniList — legal, stable, no middleman. */
@@ -263,6 +296,7 @@ export const anilist = {
       season: m.season ?? undefined,
       year: m.seasonYear ?? undefined,
       totalEpisodes: m.episodes ?? undefined,
+      streamingEpisodes: mapStreamingEpisodes(m.streamingEpisodes),
       isAdult: Boolean(m.isAdult),
       // Next unaired episode (1-based) + unix timestamp. Drives the watch
       // page's episode strip: episodes >= nextAiringEpisode.episode haven't

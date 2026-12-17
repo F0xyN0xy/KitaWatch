@@ -14,7 +14,7 @@ import type { AnimeInfo } from '@/types';
  * Concurrent callers for the same id share a single in-flight request.
  */
 
-const STORAGE_KEY = 'kitawatch-anime-info-cache-v2';
+const STORAGE_KEY = 'kitawatch-anime-info-cache-v3';
 const MAX_PERSISTED_ENTRIES = 100;
 
 interface PersistedEntry {
