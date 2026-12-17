@@ -417,6 +417,16 @@ async def playback_resource(token: str, request: Request):
         response = await _open_with_validated_redirects(
             client, url, request_headers, method=method
         )
+        # Some media hosts reject HEAD even when their GET endpoint is valid.
+        # Retry only that metadata probe with a one-byte range request; this
+        # keeps the response body out of the client and does not relax URL,
+        # token, redirect, or host validation.
+        if method == "HEAD" and response.status_code in {403, 405, 501}:
+            await response.aclose()
+            probe_headers = {**request_headers, "Range": "bytes=0-0"}
+            response = await _open_with_validated_redirects(
+                client, url, probe_headers, method="GET"
+            )
         if response.status_code >= 400:
             status = response.status_code
             await response.aclose()
