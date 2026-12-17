@@ -71,7 +71,7 @@ export interface StreamSource {
   /** Why a gateway URL was not issued (e.g. unavailable or unsupported_embed). */
   gatewayStatus?: string;
   referer?: string;
-  /** Adapter that produced this stream (e.g. reanime, animegg, 2dhive). */
+  /** Adapter that produced this stream (e.g. animegg, anikoto, 2dhive). */
   provider?: string;
   /** Actual playback server label; kept separate from the adapter identity. */
   server?: string;

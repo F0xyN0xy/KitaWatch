@@ -407,6 +407,7 @@ function MediaPlayer({
     let flushPlaybackProgress: (() => void) | null = null;
     // Listeners wired after art creation; cleaned up by the effect return.
     const disposers: (() => void)[] = [];
+    const hlsRecoveryTimers: ReturnType<typeof setTimeout>[] = [];
 
     const fail = () => {
       if (failedRef.current || cancelled || switchingRef.current) return;
@@ -483,15 +484,88 @@ function MediaPlayer({
                   elapsedMs: Math.round(performance.now() - playbackInitStartedAt),
                 });
               });
+              let networkRecoveryAttempts = 0;
+              let mediaRecoveryAttempts = 0;
+              nextHls.on(Hls.Events.FRAG_BUFFERED, () => {
+                // A successfully buffered fragment proves the connection has
+                // recovered; allow a later independent outage its own retries.
+                networkRecoveryAttempts = 0;
+                mediaRecoveryAttempts = 0;
+              });
               nextHls.on(Hls.Events.ERROR, (_e, data) => {
+                const networkDetails = data?.networkDetails;
+                const getResponseHeader = (name: string): string | null => {
+                  if (networkDetails instanceof XMLHttpRequest) {
+                    return networkDetails.getResponseHeader(name);
+                  }
+                  if (networkDetails instanceof Response) {
+                    return networkDetails.headers.get(name);
+                  }
+                  return null;
+                };
+
                 console.warn('[KitaWatch][playback-hls-error]', {
                   provider: activeSource.provider ?? null,
                   server: activeSource.server ?? null,
                   fatal: data?.fatal ?? false,
                   type: data?.type ?? null,
                   details: data?.details ?? null,
+                  httpStatus: data?.response?.code ?? null,
+                  gatewayError: getResponseHeader('x-kitawatch-playback-error'),
+                  upstreamStatus: getResponseHeader('x-kitawatch-upstream-status'),
                 });
-                if (data?.fatal && hlsRef.current === nextHls) fail();
+                if (!data?.fatal || hlsRef.current !== nextHls) return;
+
+                // Permanent client/provider denials (for example HTTP 403) will
+                // not improve by restarting the same HLS request. Move to the
+                // next source immediately; retry only transient rate-limit or
+                // timeout responses.
+                const httpStatus = data.response?.code;
+                if (httpStatus != null && httpStatus >= 400 && httpStatus < 500 &&
+                    ![408, 425, 429].includes(httpStatus)) {
+                  fail();
+                  return;
+                }
+
+                // HLS.js can often recover temporary CDN/network failures without
+                // abandoning a source that has already started playing.
+                if (
+                  data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+                  networkRecoveryAttempts < 2
+                ) {
+                  networkRecoveryAttempts += 1;
+                  const attempt = networkRecoveryAttempts;
+                  console.info('[KitaWatch][playback-hls-recovery]', {
+                    kind: 'network',
+                    attempt,
+                    provider: activeSource.provider ?? null,
+                    server: activeSource.server ?? null,
+                  });
+                  hlsRecoveryTimers.push(setTimeout(() => {
+                    if (!cancelled && hlsRef.current === nextHls) nextHls.startLoad();
+                  }, 700 * attempt));
+                  return;
+                }
+
+                if (
+                  data.type === Hls.ErrorTypes.MEDIA_ERROR &&
+                  mediaRecoveryAttempts < 2
+                ) {
+                  mediaRecoveryAttempts += 1;
+                  const attempt = mediaRecoveryAttempts;
+                  console.info('[KitaWatch][playback-hls-recovery]', {
+                    kind: 'media',
+                    attempt,
+                    provider: activeSource.provider ?? null,
+                    server: activeSource.server ?? null,
+                  });
+                  hlsRecoveryTimers.push(setTimeout(() => {
+                    if (!cancelled && hlsRef.current === nextHls) nextHls.recoverMediaError();
+                  }, 350 * attempt));
+                  return;
+                }
+
+                fail();
               });
               nextHls.loadSource(finalUrl);
               nextHls.attachMedia(video);
@@ -861,6 +935,7 @@ function MediaPlayer({
       flushPlaybackProgress?.();
       flushPlaybackProgressRef.current = null;
       cancelled = true;
+      for (const timer of hlsRecoveryTimers) clearTimeout(timer);
       for (const dispose of disposers) dispose();
       hlsRef.current?.destroy();
       hlsRef.current = null;

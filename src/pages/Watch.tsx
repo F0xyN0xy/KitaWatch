@@ -509,7 +509,7 @@ export default function Watch({ id, episode }: WatchProps) {
         {!miniPlayer && info.data && (
           <ProviderCheck animeId={id!} title={info.data.title} episode={epNum} />
         )}
-        {!miniPlayer && allSources.length > 0 && (
+        {!miniPlayer && (streams.data || streams.loading || streams.error) && (
           <section className="rounded-2xl bg-ink-900 p-4 ring-1 ring-white/5">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -541,14 +541,28 @@ export default function Watch({ id, episode }: WatchProps) {
                 </Button>
               </div>
             </div>
-            {live.length === 0 ? (
-              <p className="py-4 text-sm text-zinc-500">
-                Every source failed — retry above or choose another source.
-              </p>
+            {streams.loading && allSources.length === 0 ? (
+              <p className="py-4 text-sm text-zinc-500" role="status">Checking available providers…</p>
+            ) : streams.error && !streams.data ? (
+              <p className="py-4 text-sm text-rose-300">{streams.error}</p>
+            ) : live.length === 0 && dead.length === 0 ? (
+              <div className="space-y-2 py-4 text-sm text-zinc-500">
+                <p>No playable sources were returned for this episode.</p>
+                {streams.data?.errors?.length ? (
+                  <ul className="list-disc space-y-1 pl-5 text-xs text-zinc-600">
+                    {streams.data.errors.slice(0, 5).map((error, index) => <li key={`${index}-${error}`}>{error}</li>)}
+                  </ul>
+                ) : null}
+              </div>
             ) : (
-              <div className="flex flex-wrap gap-2">
-                {live.map((s) => renderPill(s, sourceKey(s) === sourceKey(activeSource), false))}
-                {dead.map((s) => renderPill(s, false, true))}
+              <div className="space-y-2">
+                {live.length === 0 && (
+                  <p className="text-sm text-zinc-500">Every source failed — retry above or choose another source.</p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  {live.map((s) => renderPill(s, sourceKey(s) === sourceKey(activeSource), false))}
+                  {dead.map((s) => renderPill(s, false, true))}
+                </div>
               </div>
             )}
           </section>

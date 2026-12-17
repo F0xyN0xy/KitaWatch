@@ -25,6 +25,61 @@ export interface ResolvedStreams {
 const errMsg = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
+const DISCOVERY_RETRY_DELAYS_MS = [1_500] as const;
+
+function isRetryableDiscoveryError(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('status' in error)) return true;
+  const status = (error as { status?: unknown }).status;
+  if (typeof status !== 'number') return true;
+  return status === 408 || status === 425 || status === 429 || status >= 500;
+}
+
+/**
+ * Retry transient API failures and empty discovery responses. A non-empty
+ * partial result is returned immediately so a slow provider cannot delay a
+ * source that is already playable.
+ */
+async function requestWatchWithRetry(
+  animeId: number | string,
+  episode: number,
+  audio: AudioType,
+  includeAnivexa: boolean,
+) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const response = await api.watch(animeId, episode, audio, includeAnivexa);
+      const hasStreams = Array.isArray(response.streams) && response.streams.length > 0;
+      if (hasStreams || attempt >= DISCOVERY_RETRY_DELAYS_MS.length) return response;
+
+      const delayMs = DISCOVERY_RETRY_DELAYS_MS[attempt];
+      console.warn('[KitaWatch][playback-discovery-retry]', {
+        animeId: String(animeId),
+        episode,
+        audio,
+        attempt: attempt + 1,
+        reason: 'empty-result',
+        delayMs,
+      });
+      await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+    } catch (error) {
+      if (!isRetryableDiscoveryError(error) || attempt >= DISCOVERY_RETRY_DELAYS_MS.length) {
+        throw error;
+      }
+      const delayMs = DISCOVERY_RETRY_DELAYS_MS[attempt];
+      console.warn('[KitaWatch][playback-discovery-retry]', {
+        animeId: String(animeId),
+        episode,
+        audio,
+        attempt: attempt + 1,
+        reason: 'transient-error',
+        delayMs,
+        message: errMsg(error),
+      });
+      await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
+
 /** Invalidate one discovery result so an explicit refresh reaches the API. */
 export function invalidateStreamCache(
   animeId: number | string,
@@ -150,7 +205,7 @@ async function resolveStreamsInner(
   const discoveryStartedAt = performance.now();
   try {
     const settings = useSettingsStore.getState();
-    const response = await api.watch(
+    const response = await requestWatchWithRetry(
       animeId,
       episode,
       audio,
@@ -162,6 +217,9 @@ async function resolveStreamsInner(
     const streams = (Array.isArray(response.streams) ? response.streams : [])
       .filter((stream) => {
         if (!stream || typeof stream.url !== 'string' || !stream.url) return false;
+        const provider = providerPreferenceKey(stream.provider, stream.server);
+        const server = providerPreferenceKey(undefined, stream.server);
+        if (provider === 'reanime' || server === 'reanime') return false;
         if (seen.has(stream.url)) return false;
         seen.add(stream.url);
         return true;

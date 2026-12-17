@@ -42,6 +42,10 @@
 > sources; all content is provided by external services. Metadata comes from
 > the public [AniList](https://anilist.co) API.
 
+## Web app
+
+Watch KitaWatch in your browser: [kitawatch.foxynoxy.de](https://kitawatch.foxynoxy.de/).
+
 ## Install
 
 Download the latest installer from
@@ -79,7 +83,7 @@ one-click, cryptographically signed updates.
 React 19 + TypeScript + Vite + Tailwind v4
         │
         ├─► Hosted KitaWatch API       catalogue · metadata · extraction
-        ├─► Hosted Anivexa API         15-provider episode and stream lookup
+        ├─► Hosted Anivexa API         14-provider episode and stream lookup
         └─► Local playback proxy      CORS relay · referer handling · HLS rewriting
 ```
 

@@ -11,7 +11,6 @@ export const PROVIDER_PRIORITY = [
   'anizone',
   'anineko',
   'anikoto',
-  'reanime',
   'aniwaves',
   'kaa',
   'anibd',
@@ -178,7 +177,7 @@ export const useSettingsStore = create<SettingsState>()(
     }),
     {
       name: 'kitawatch-settings',
-      version: 17,
+      version: 18,
       migrate: (persisted, version) => {
         const s = { ...((persisted as Partial<SettingsState>) ?? {}) };
         if (version < 2) {
@@ -211,6 +210,15 @@ export const useSettingsStore = create<SettingsState>()(
         }
         if (version < 17) {
           s.preferredSubtitleLanguage = s.preferredSubtitleLanguage ?? 'auto';
+        }
+        if (version < 18) {
+          if (Array.isArray(s.providerPriority)) {
+            s.providerPriority = s.providerPriority.filter((provider) =>
+              typeof provider === 'string' && provider.toLowerCase() !== 'reanime',
+            );
+          }
+          if (s.preferredSubProvider?.toLowerCase() === 'reanime') s.preferredSubProvider = '';
+          if (s.preferredDubProvider?.toLowerCase() === 'reanime') s.preferredDubProvider = '';
         }
         if (version < 10) {
           s.subtitleFontFamily = s.subtitleFontFamily ?? 'Arial, sans-serif';

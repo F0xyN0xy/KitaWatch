@@ -16,12 +16,21 @@ The signing secret must be identical in this service and Kuhi API. Never expose 
 ## Environment
 
 | Variable | Required | Description |
-|---|---:|---|
+| --- | ---: | --- |
 | `PLAYBACK_SIGNING_SECRET` | Yes | Random secret, at least 32 characters; identical in Kuhi API |
 | `PLAYBACK_ALLOWED_HOSTS` | Yes | Comma-separated, verified provider/CDN hostnames only |
 | `KITAWATCH_WEB_ORIGINS` | No | Additional exact website origins, comma-separated; the legacy and Cloudflare Pages domains are built in |
 
 Do not populate the allowlist with guessed domains. Include only verified HTTPS hosts used by supported streams, nested HLS resources, subtitles, and redirects.
+
+Current playback logs include `fetch1.nexabloom.top` and
+`hc6kp.mysubsplay.com`. If these hosts remain in provider results, append
+`nexabloom.top` and `mysubsplay.com` to `PLAYBACK_ALLOWED_HOSTS` on **both**
+the Kuhi API and this Render service. Preserve existing entries. This is a
+hosting-dashboard change; editing this README does not update deployed
+environment variables.
+
+The current playback logs include CDN hosts under `nexabloom.top` and subtitle hosts under `mysubsplay.com`. If these are still present in provider results, append both root domains to `PLAYBACK_ALLOWED_HOSTS` on **both** the Kuhi API and this Render service, preserving all existing entries. This is a hosting-dashboard change; editing this README does not update deployed environment variables.
 
 ## Endpoints
 

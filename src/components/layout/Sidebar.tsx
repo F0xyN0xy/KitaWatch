@@ -130,12 +130,12 @@ export default function Sidebar() {
             Service Status
           </a>
           <a
-            href="https://kitawatch.free.nf"
+            href="https://kitawatch.foxynoxy.de/"
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className="text-zinc-500 hover:text-zinc-300"
           >
-            kitawatch.free.nf
+            Watch on Web
           </a>
           <a
             href="https://discord.gg/RpWcRSUhUe"
@@ -148,7 +148,7 @@ export default function Sidebar() {
         </div>
         <Disclaimer />
         <p className="text-[10px] uppercase tracking-widest text-zinc-700">
-          v4.3.2
+          v4.4.0
         </p>
       </div>
     </aside>

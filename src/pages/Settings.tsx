@@ -471,7 +471,7 @@ export default function Settings() {
       </Section>
 
       <Section title="About">
-        <p className="text-sm text-zinc-400">KitaWatch v4.3.2</p>
+        <p className="text-sm text-zinc-400">KitaWatch v4.4.0</p>
         <div className="flex flex-wrap gap-2">
           <a
             href="https://github.com/F0xyN0xy/KitaWatch/issues"
@@ -488,6 +488,14 @@ export default function Settings() {
             className="inline-flex items-center gap-1.5 rounded-lg bg-ink-800 px-3 py-1.5 text-xs text-zinc-300 ring-1 ring-white/10 transition hover:text-white hover:ring-accent-500/50"
           >
             <GitBranch className="h-3.5 w-3.5" /> GitHub
+          </a>
+          <a
+            href="https://kitawatch.foxynoxy.de/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-ink-800 px-3 py-1.5 text-xs text-zinc-300 ring-1 ring-white/10 transition hover:text-white hover:ring-accent-500/50"
+          >
+            Watch on Web
           </a>
         </div>
         <Disclaimer />
