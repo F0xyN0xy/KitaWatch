@@ -339,34 +339,35 @@ export default function App() {
         </ErrorBoundary>
       </div>
       <WhatsNewDialog open={whatsNewOpen} appVersion={APP_VERSION} onClose={closeWhatsNew} />
-      {/* Update banner */}
-      {(updater.kind === 'available' || updater.kind === 'installing' || updater.kind === 'installed') && (
+      {/* Updates download in the background; installation waits for an explicit restart. */}
+      {(updater.kind === 'downloading' ||
+        updater.kind === 'ready' ||
+        updater.kind === 'installing' ||
+        updater.kind === 'installed') && (
         <div className="fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-xl bg-ink-850 px-4 py-3 shadow-2xl ring-1 ring-accent-500/40">
-          {updater.kind === 'installed' ? (
-            <p className="text-sm text-zinc-200">
-              Update installed — restart KitaWatch to finish.
-            </p>
-          ) : (
-            <>
-              <Download className="h-4 w-4 text-accent-400" />
-              <p className="text-sm text-zinc-200">
-                {updater.kind === 'available'
-                  ? `KitaWatch v${updater.update.version} is available`
-                  : 'Downloading update…'}
-              </p>
-              {updater.kind === 'available' && (
-                <button
-                  onClick={install}
-                  className="rounded-lg bg-accent-600 px-3 py-1 text-xs font-medium text-white hover:bg-accent-500"
-                >
-                  Update
-                </button>
-              )}
-            </>
+          <Download className="h-4 w-4 text-accent-400" />
+          <p className="text-sm text-zinc-200">
+            {updater.kind === 'downloading'
+              ? `Downloading KitaWatch v${updater.version} in the background…`
+              : updater.kind === 'ready'
+                ? `KitaWatch v${updater.update.version} is ready to install`
+                : updater.kind === 'installing'
+                  ? 'Installing update…'
+                  : 'Update installed — restart KitaWatch to finish.'}
+          </p>
+          {updater.kind === 'ready' && (
+            <button
+              onClick={install}
+              className="rounded-lg bg-accent-600 px-3 py-1 text-xs font-medium text-white hover:bg-accent-500"
+            >
+              Restart to update
+            </button>
           )}
-          <button onClick={dismiss} aria-label="Dismiss" className="text-zinc-500 hover:text-zinc-200">
-            <X className="h-4 w-4" />
-          </button>
+          {(updater.kind === 'ready' || updater.kind === 'installed') && (
+            <button onClick={dismiss} aria-label="Later" title="Later" className="text-zinc-500 hover:text-zinc-200">
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
       )}
     </div>

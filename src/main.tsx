@@ -1,6 +1,7 @@
 import ReactDOM from 'react-dom/client';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { setNativePlaybackProxyBaseUrl } from '@/services/nativePlaybackProxy';
+import { startDeploymentUpdateChecks } from '@/services/deploymentUpdates';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App';
 import OAuthCallbackHandler from '@/components/auth/OAuthCallbackHandler';
@@ -36,6 +37,8 @@ async function bootstrap(): Promise<void> {
       <App />
     </BrowserRouter>,
   );
+
+  if (!isTauri()) startDeploymentUpdateChecks();
 
   if (import.meta.env.DEV && typeof performance !== 'undefined') {
     requestAnimationFrame(() => {

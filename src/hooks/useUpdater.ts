@@ -1,48 +1,94 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Update } from '@tauri-apps/plugin-updater';
 import { isDesktopApp } from '@/services/platform';
 
+const UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1000;
+
 type UpdaterState =
   | { kind: 'idle' }
-  | { kind: 'available'; update: Update }
+  | { kind: 'downloading'; version: string }
+  | { kind: 'ready'; update: Update }
   | { kind: 'installing' }
   | { kind: 'installed' };
 
-/** Checks GitHub Releases for a newer version on desktop launch (silent if none). */
+/**
+ * Checks for updates on launch and every six hours.
+ * Available updates are downloaded in the background; installation waits
+ * until the user chooses to restart, so playback is never interrupted.
+ */
 export function useUpdater() {
   const [state, setState] = useState<UpdaterState>({ kind: 'idle' });
+  const stateRef = useRef<UpdaterState>({ kind: 'idle' });
+  const dismissedVersionRef = useRef<string | null>(null);
+
+  const updateState = (next: UpdaterState) => {
+    stateRef.current = next;
+    setState(next);
+  };
 
   useEffect(() => {
     if (!isDesktopApp()) return;
 
     let cancelled = false;
-    void import('@tauri-apps/plugin-updater')
-      .then(({ check }) => check())
-      .then((update) => {
-        if (!cancelled && update?.available) {
-          setState({ kind: 'available', update });
+    let checking = false;
+
+    const checkForUpdates = async () => {
+      if (checking || cancelled) return;
+      if (stateRef.current.kind === 'ready' || stateRef.current.kind === 'installing') return;
+
+      checking = true;
+      try {
+        const { check } = await import('@tauri-apps/plugin-updater');
+        const update = await check();
+        if (cancelled || update === null) return;
+        if (dismissedVersionRef.current === update.version) return;
+
+        updateState({ kind: 'downloading', version: update.version });
+        await update.download();
+
+        if (!cancelled) updateState({ kind: 'ready', update });
+      } catch {
+        // Offline, no release, or download failure: retry at the next interval.
+        if (!cancelled && stateRef.current.kind === 'downloading') {
+          updateState({ kind: 'idle' });
         }
-      })
-      .catch(() => {
-        // Updater not configured, offline, or unavailable — stay silent.
-      });
+      } finally {
+        checking = false;
+      }
+    };
+
+    void checkForUpdates();
+    const interval = window.setInterval(checkForUpdates, UPDATE_CHECK_INTERVAL);
+
     return () => {
       cancelled = true;
+      window.clearInterval(interval);
     };
   }, []);
 
   const install = async () => {
-    if (state.kind !== 'available' || !isDesktopApp()) return;
-    setState({ kind: 'installing' });
+    if (stateRef.current.kind !== 'ready' || !isDesktopApp()) return;
+
+    const update = stateRef.current.update;
+    updateState({ kind: 'installing' });
     try {
-      await state.update.downloadAndInstall();
-      setState({ kind: 'installed' });
+      // On Windows, Tauri launches the installer, exits KitaWatch, and
+      // restarts the app after installation (the default updater behavior).
+      await update.install();
+      updateState({ kind: 'installed' });
     } catch {
-      setState({ kind: 'available', update: state.update });
+      updateState({ kind: 'ready', update });
     }
   };
 
-  const dismiss = () => setState({ kind: 'idle' });
+  const dismiss = () => {
+    if (stateRef.current.kind === 'ready') {
+      dismissedVersionRef.current = stateRef.current.update.version;
+    } else if (stateRef.current.kind === 'downloading') {
+      dismissedVersionRef.current = stateRef.current.version;
+    }
+    updateState({ kind: 'idle' });
+  };
 
   return { state, install, dismiss };
 }

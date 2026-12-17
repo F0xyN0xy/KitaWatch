@@ -41,6 +41,11 @@
     "active": true,
     "createUpdaterArtifacts": true,
     "targets": "all",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -72,7 +77,10 @@
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaW5nIHB1YmxpYyBrZXk6IEMzODVEMzgyMDRGNkI4NTMKUldSVHVQWUVndE9Gd3ltaVFIN0IySEtWZ2JpOXZsTkJwVlJZbzYrYWU4cWxjd3Q4U3VrYytIdXQK",
       "endpoints": [
         "https://github.com/F0xyN0xy/KitaWatch/releases/latest/download/latest.json"
-      ]
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

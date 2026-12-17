@@ -44,6 +44,8 @@ app.add_middleware(
         "Content-Range",
         "ETag",
         "Last-Modified",
+        "X-KitaWatch-Playback-Error",
+        "X-KitaWatch-Upstream-Status",
     ],
 )
 

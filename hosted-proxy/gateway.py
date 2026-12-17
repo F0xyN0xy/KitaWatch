@@ -317,7 +317,11 @@ def _token_http_error(error: GatewayError) -> HTTPException:
     status = 503 if "not configured" in message.lower() else 403
     if "expired" in message.lower():
         status = 410
-    return HTTPException(status_code=status, detail=message)
+    return HTTPException(
+        status_code=status,
+        detail=message,
+        headers={"X-KitaWatch-Playback-Error": "token-validation"},
+    )
 
 
 def _safe_response_headers(headers: httpx.Headers) -> dict[str, str]:
@@ -400,6 +404,8 @@ async def playback_resource(token: str, request: Request):
     }
     if referer:
         request_headers["Referer"] = referer
+        referer_origin = urlsplit(referer)
+        request_headers["Origin"] = f"{referer_origin.scheme}://{referer_origin.netloc}"
     for name in ("range", "if-range"):
         if name in request.headers:
             request_headers[name.title()] = request.headers[name]
@@ -436,6 +442,10 @@ async def playback_resource(token: str, request: Request):
             raise HTTPException(
                 status_code=status,
                 detail="Upstream playback request failed.",
+                headers={
+                    "X-KitaWatch-Playback-Error": "upstream-http",
+                    "X-KitaWatch-Upstream-Status": str(status),
+                },
             )
 
         headers = _safe_response_headers(response.headers)

@@ -90,4 +90,70 @@ def test_playback_head_falls_back_to_one_byte_get_when_upstream_rejects_head(mon
     assert open_upstream.await_args_list[0].kwargs["method"] == "HEAD"
     retry_call = open_upstream.await_args_list[1]
     assert retry_call.kwargs["method"] == "GET"
-    assert retry_call.args[2]["Range"] == "bytes=0-0"
+    retry_args = retry_call.args
+    assert retry_args is not None
+    assert retry_args[2]["Range"] == "bytes=0-0"
+
+
+def test_upstream_http_errors_are_distinguishable_from_token_errors(monkeypatch):
+    import httpx
+    from unittest.mock import AsyncMock
+    import gateway
+
+    monkeypatch.setattr(
+        gateway,
+        "_read_token",
+        lambda _token: {
+            "url": "https://cdn.example/master.m3u8",
+            "referer": None,
+            "kind": "hls",
+        },
+    )
+    monkeypatch.setattr(
+        gateway,
+        "_open_with_validated_redirects",
+        AsyncMock(return_value=httpx.Response(
+            403,
+            request=httpx.Request("GET", "https://cdn.example/master.m3u8"),
+        )),
+    )
+
+    response = TestClient(app).get("/playback/test-token")
+
+    assert response.status_code == 403
+    assert response.headers["x-kitawatch-playback-error"] == "upstream-http"
+    assert response.headers["x-kitawatch-upstream-status"] == "403"
+
+
+def test_referer_origin_is_forwarded_to_upstream(monkeypatch):
+    import httpx
+    from unittest.mock import AsyncMock
+    import gateway
+
+    monkeypatch.setattr(
+        gateway,
+        "_read_token",
+        lambda _token: {
+            "url": "https://cdn.example/master.m3u8",
+            "referer": "https://provider.example/watch/episode-1",
+            "kind": "hls",
+        },
+    )
+    open_upstream = AsyncMock(return_value=httpx.Response(
+        200,
+        content=b"#EXTM3U\n#EXT-X-ENDLIST\n",
+        headers={"content-type": "application/vnd.apple.mpegurl"},
+        request=httpx.Request("GET", "https://cdn.example/master.m3u8"),
+    ))
+    monkeypatch.setattr(gateway, "_open_with_validated_redirects", open_upstream)
+
+    response = TestClient(app).get("/playback/test-token")
+
+    assert response.status_code == 200
+    call = open_upstream.await_args
+    assert call is not None
+    call_args = call.args
+    assert call_args is not None
+    forwarded_headers = call_args[2]
+    assert forwarded_headers["Referer"] == "https://provider.example/watch/episode-1"
+    assert forwarded_headers["Origin"] == "https://provider.example"
