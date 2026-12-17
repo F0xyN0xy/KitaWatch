@@ -32,6 +32,29 @@ environment variables.
 
 The current playback logs include CDN hosts under `nexabloom.top` and subtitle hosts under `mysubsplay.com`. If these are still present in provider results, append both root domains to `PLAYBACK_ALLOWED_HOSTS` on **both** the Kuhi API and this Render service, preserving all existing entries. This is a hosting-dashboard change; editing this README does not update deployed environment variables.
 
+## Playback diagnostics and access-log safety
+
+The `X-KitaWatch-Playback-Error` response header uses stable diagnostic codes:
+
+| Code | Meaning |
+| --- | --- |
+| `token-invalid` | Token signature or payload is invalid |
+| `invalid-destination` | URL scheme, port, or URL structure is not permitted |
+| `referer-invalid` | Referer URL is not permitted |
+| `token-expired` | Token has expired (HTTP 410) |
+| `host-not-allowlisted` | Upstream hostname is not on the configured allowlist |
+| `dns-resolution-failed` | Upstream hostname could not be resolved |
+| `dns-address-rejected` | DNS returned an invalid or non-public address |
+| `redirect-rejected` | Redirect limit was exceeded |
+| `redirect-destination-rejected` | A redirect target failed host, URL, or DNS validation |
+| `upstream-http` | The upstream server returned an HTTP error; see `X-KitaWatch-Upstream-Status` |
+| `gateway-not-configured` | Signing configuration is missing or too short |
+
+The ASGI application redacts signed playback tokens from Uvicorn access-log
+paths after route matching and before the response is sent. Do not copy or
+share full signed playback URLs from browser or hosting logs; treat them as
+temporary bearer credentials.
+
 ## Endpoints
 
 - `GET /` service identity

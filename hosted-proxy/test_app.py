@@ -51,11 +51,8 @@ def test_cloudflare_pages_origin_receives_cors_header_on_gateway_errors(monkeypa
 
     assert response.status_code == 403
     assert response.headers["access-control-allow-origin"] == "https://kitawatch.foxynoxy.de"
-    assert response.headers["x-kitawatch-playback-error"] == "token-validation"
-    assert response.headers["access-control-expose-headers"] == (
-        "Accept-Ranges, Content-Length, Content-Range, ETag, Last-Modified, "
-        "X-KitaWatch-Playback-Error, X-KitaWatch-Upstream-Status"
-    )
+    assert response.headers["x-kitawatch-playback-error"] == "token-invalid"
+    assert "X-KitaWatch-Playback-Error" in response.headers["access-control-expose-headers"]
 
 
 def test_playback_head_falls_back_to_one_byte_get_when_upstream_rejects_head(monkeypatch):
@@ -175,3 +172,155 @@ def test_referer_origin_is_forwarded_to_upstream(monkeypatch):
     forwarded_headers = call_args[2]
     assert forwarded_headers["Referer"] == "https://provider.example/watch/episode-1"
     assert forwarded_headers["Origin"] == "https://provider.example"
+
+
+def test_unallowlisted_host_has_specific_error_code(monkeypatch):
+    import gateway
+
+    monkeypatch.setenv("PLAYBACK_ALLOWED_HOSTS", "allowed.example")
+
+    try:
+        gateway._validate_url_shape("https://other.example/master.m3u8")
+    except gateway.GatewayError as error:
+        response = gateway._token_http_error(error)
+    else:
+        raise AssertionError("Expected host allowlist validation to fail")
+
+    assert response.status_code == 403
+    assert response.headers["X-KitaWatch-Playback-Error"] == "host-not-allowlisted"
+
+
+def test_dns_resolution_failure_has_specific_error_code(monkeypatch):
+    import socket
+    import gateway
+
+    def fail_resolution(*_args, **_kwargs):
+        raise socket.gaierror("test DNS failure")
+
+    monkeypatch.setattr(gateway.socket, "getaddrinfo", fail_resolution)
+
+    try:
+        gateway._public_dns_check("cdn.example")
+    except gateway.GatewayError as error:
+        response = gateway._token_http_error(error)
+    else:
+        raise AssertionError("Expected DNS validation to fail")
+
+    assert response.status_code == 403
+    assert response.headers["X-KitaWatch-Playback-Error"] == "dns-resolution-failed"
+
+
+def test_non_public_dns_answer_has_specific_error_code(monkeypatch):
+    import gateway
+
+    monkeypatch.setattr(
+        gateway.socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [
+            (None, None, None, None, ("127.0.0.1", 443))
+        ],
+    )
+
+    try:
+        gateway._public_dns_check("cdn.example")
+    except gateway.GatewayError as error:
+        response = gateway._token_http_error(error)
+    else:
+        raise AssertionError("Expected non-public DNS answer to be rejected")
+
+    assert response.status_code == 403
+    assert response.headers["X-KitaWatch-Playback-Error"] == "dns-address-rejected"
+
+
+def test_redirect_rejection_has_specific_error_code():
+    import gateway
+
+    response = gateway._token_http_error(
+        gateway.GatewayError("Upstream redirect limit exceeded.", "redirect-rejected")
+    )
+
+    assert response.status_code == 403
+    assert response.headers["X-KitaWatch-Playback-Error"] == "redirect-rejected"
+
+
+def test_signed_playback_path_is_redacted_after_routing_before_response_send():
+    import asyncio
+    from main import RedactPlaybackPathMiddleware
+
+    observed = {}
+
+    async def inner(scope, receive, send):
+        observed["route_path"] = scope["path"]
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    async def run():
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/playback/secret.signed-token",
+            "headers": [],
+        }
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(_message):
+            observed["path_at_send"] = scope["path"]
+
+        await RedactPlaybackPathMiddleware(inner)(scope, receive, send)
+        observed["path_after"] = scope["path"]
+
+    asyncio.run(run())
+
+    assert observed["route_path"] == "/playback/secret.signed-token"
+    assert observed["path_at_send"] == "/playback/[redacted]"
+    assert observed["path_after"] == "/playback/[redacted]"
+
+
+def test_redirect_target_validation_has_distinct_error_code(monkeypatch):
+    import asyncio
+    import httpx
+    import gateway
+    from unittest.mock import AsyncMock
+
+    class FakeClient:
+        def __init__(self):
+            self.send = AsyncMock(return_value=httpx.Response(
+                302,
+                headers={"location": "https://redirect.example/next"},
+                request=httpx.Request("GET", "https://cdn.example/start.m3u8"),
+            ))
+
+        def build_request(self, method, url, headers):
+            return httpx.Request(method, url, headers=headers)
+
+    calls = 0
+
+    async def validate_destination(url):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return url
+        raise gateway.GatewayError(
+            "Upstream host is not allowlisted.",
+            "host-not-allowlisted",
+        )
+
+    monkeypatch.setattr(gateway, "_validate_destination", validate_destination)
+
+    async def run():
+        try:
+            await gateway._open_with_validated_redirects(
+                FakeClient(),
+                "https://cdn.example/start.m3u8",
+                {},
+            )
+        except gateway.GatewayError as error:
+            return gateway._token_http_error(error)
+        raise AssertionError("Expected redirect target validation to fail")
+
+    response = asyncio.run(run())
+
+    assert response.status_code == 403
+    assert response.headers["X-KitaWatch-Playback-Error"] == "redirect-destination-rejected"

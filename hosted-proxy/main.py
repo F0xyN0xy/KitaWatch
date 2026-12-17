@@ -76,3 +76,33 @@ app = CORSMiddleware(
         "X-KitaWatch-Upstream-Status",
     ],
 )
+
+
+class RedactPlaybackPathMiddleware:
+    """Redact signed bearer tokens from Uvicorn access-log paths.
+
+    The router has already matched and handled the original path by the time
+    response.start is sent. Redacting the ASGI scope at that point prevents
+    the server access logger from recording the signed token.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_redacted_path(message):
+            if message.get("type") == "http.response.start":
+                path = scope.get("path", "")
+                if path.startswith("/playback/") and path != "/playback/status":
+                    scope["path"] = "/playback/[redacted]"
+            await send(message)
+
+        await self.app(scope, receive, send_with_redacted_path)
+
+
+# Keep this outermost so the ASGI server sees a redacted path in access logs.
+app = RedactPlaybackPathMiddleware(app)

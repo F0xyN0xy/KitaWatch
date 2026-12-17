@@ -39,7 +39,11 @@ _URI_ATTRIBUTE = re.compile(r'(?P<prefix>\bURI\s*=\s*)(?P<quote>")(?P<uri>.*?)(?
 
 
 class GatewayError(ValueError):
-    """A playback URL or token violates gateway policy."""
+    """A playback request failed a specific gateway validation stage."""
+
+    def __init__(self, message: str, code: str = "gateway-policy") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def _allowed_hosts() -> tuple[str, ...]:
@@ -54,56 +58,56 @@ def _allowed_hosts() -> tuple[str, ...]:
 def _secret() -> bytes:
     value = os.getenv("PLAYBACK_SIGNING_SECRET", "")
     if len(value) < 32:
-        raise GatewayError("Playback signing is not configured.")
+        raise GatewayError("Playback signing is not configured.", "gateway-not-configured")
     return value.encode("utf-8")
 
 
 def _validate_url_shape(url: str) -> str:
     if not isinstance(url, str) or len(url) > 8192:
-        raise GatewayError("Invalid upstream URL.")
+        raise GatewayError("Invalid upstream URL.", "invalid-destination")
     try:
         parsed = urlsplit(url)
     except ValueError as error:
-        raise GatewayError("Invalid upstream URL.") from error
+        raise GatewayError("Invalid upstream URL.", "invalid-destination") from error
     if parsed.scheme.lower() != "https" or not parsed.hostname:
-        raise GatewayError("Only HTTPS upstream URLs are allowed.")
+        raise GatewayError("Only HTTPS upstream URLs are allowed.", "invalid-destination")
     if parsed.username is not None or parsed.password is not None:
-        raise GatewayError("URL credentials are not allowed.")
+        raise GatewayError("URL credentials are not allowed.", "invalid-destination")
     try:
         port = parsed.port
     except ValueError as error:
-        raise GatewayError("Invalid upstream port.") from error
+        raise GatewayError("Invalid upstream port.", "invalid-destination") from error
     if port not in (None, 443):
-        raise GatewayError("Only the standard HTTPS port is allowed.")
+        raise GatewayError("Only the standard HTTPS port is allowed.", "invalid-destination")
     try:
         host = parsed.hostname.encode("idna").decode("ascii").lower().rstrip(".")
     except UnicodeError as error:
-        raise GatewayError("Invalid upstream hostname.") from error
+        raise GatewayError("Invalid upstream hostname.", "invalid-destination") from error
     if not any(host == allowed or host.endswith("." + allowed) for allowed in _allowed_hosts()):
-        raise GatewayError("Upstream host is not allowlisted.")
+        raise GatewayError("Upstream host is not allowlisted.", "host-not-allowlisted")
     return urlunsplit(("https", host, parsed.path or "/", parsed.query, ""))
 
 
 def _normalize_referer(referer: str) -> str:
     if not isinstance(referer, str) or len(referer) > 2048:
-        raise GatewayError("Invalid playback referer.")
+        raise GatewayError("Invalid playback referer.", "referer-invalid")
     try:
         parsed = urlsplit(referer)
     except ValueError as error:
-        raise GatewayError("Invalid playback referer.") from error
+        raise GatewayError("Invalid playback referer.", "referer-invalid") from error
     if parsed.scheme.lower() != "https" or not parsed.hostname:
-        raise GatewayError("Only HTTPS playback referers are allowed.")
+        raise GatewayError("Only HTTPS playback referers are allowed.", "referer-invalid")
     if parsed.username is not None or parsed.password is not None:
-        raise GatewayError("Referer credentials are not allowed.")
+        raise GatewayError("Referer credentials are not allowed.", "referer-invalid")
     try:
         if parsed.port not in (None, 443):
-            raise GatewayError("Invalid playback referer port.")
+            raise GatewayError("Invalid playback referer port.", "referer-invalid")
     except ValueError as error:
-        raise GatewayError("Invalid playback referer port.") from error
+        raise GatewayError("Invalid playback referer port.", "referer-invalid") from error
     try:
         host = parsed.hostname.encode("idna").decode("ascii").lower().rstrip(".")
     except UnicodeError as error:
-        raise GatewayError("Invalid playback referer hostname.") from error
+        raise GatewayError("Invalid playback referer hostname.", "referer-invalid") from error
     return urlunsplit(("https", host, parsed.path or "/", parsed.query, ""))
 
 
@@ -136,37 +140,37 @@ def _make_token(url: str, referer: str | None = None, kind: str = "resource") ->
 def _read_token(token: str) -> dict:
     try:
         if not isinstance(token, str) or len(token) > 16000:
-            raise GatewayError("Invalid playback token.")
+            raise GatewayError("Invalid playback token.", "token-invalid")
         encoded_text, signature_text = token.split(".", 1)
         encoded = encoded_text.encode("ascii")
         supplied = base64.urlsafe_b64decode(signature_text + "=" * (-len(signature_text) % 4))
         expected = hmac.new(_secret(), encoded, hashlib.sha256).digest()
         if not hmac.compare_digest(supplied, expected):
-            raise GatewayError("Invalid playback token.")
+            raise GatewayError("Invalid playback token.", "token-invalid")
         payload = json.loads(base64.urlsafe_b64decode(encoded + b"=" * (-len(encoded) % 4)))
         if not isinstance(payload, dict) or payload.get("v") != 1:
-            raise GatewayError("Invalid playback token.")
+            raise GatewayError("Invalid playback token.", "token-invalid")
         expiry = payload.get("exp")
         if not isinstance(expiry, int) or expiry < int(time.time()):
-            raise GatewayError("Playback token expired.")
+            raise GatewayError("Playback token expired.", "token-expired")
         if expiry > int(time.time()) + MAX_TOKEN_TTL_SECONDS:
-            raise GatewayError("Invalid playback token expiry.")
+            raise GatewayError("Invalid playback token expiry.", "token-invalid")
         token_url = payload.get("url")
         if not isinstance(token_url, str):
-            raise GatewayError("Invalid playback token URL.")
+            raise GatewayError("Invalid playback token URL.", "token-invalid")
         payload["url"] = _validate_url_shape(token_url)
         token_referer = payload.get("referer")
         if token_referer is not None:
             if not isinstance(token_referer, str):
-                raise GatewayError("Invalid playback token referer.")
+                raise GatewayError("Invalid playback token referer.", "token-invalid")
             payload["referer"] = _normalize_referer(token_referer)
         if payload.get("kind") not in {"hls", "media", "subtitle", "resource"}:
-            raise GatewayError("Invalid playback token.")
+            raise GatewayError("Invalid playback token.", "token-invalid")
         return payload
     except GatewayError:
         raise
     except Exception as error:
-        raise GatewayError("Invalid playback token.") from error
+        raise GatewayError("Invalid playback token.", "token-invalid") from error
 
 
 def _public_dns_check(host: str) -> None:
@@ -179,17 +183,23 @@ def _public_dns_check(host: str) -> None:
     try:
         answers = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
     except OSError as error:
-        raise GatewayError("Upstream host could not be resolved.") from error
+        raise GatewayError("Upstream host could not be resolved.", "dns-resolution-failed") from error
     if not answers:
-        raise GatewayError("Upstream host has no addresses.")
+        raise GatewayError("Upstream host has no addresses.", "dns-resolution-failed")
     for answer in answers:
         sockaddr = answer[4]
         ip_text = sockaddr[0]
         if not isinstance(ip_text, str):
-            raise GatewayError("Upstream DNS returned an invalid address.")
-        address = ipaddress.ip_address(ip_text.split("%", 1)[0])
+            raise GatewayError("Upstream DNS returned an invalid address.", "dns-address-rejected")
+        try:
+            address = ipaddress.ip_address(ip_text.split("%", 1)[0])
+        except ValueError as error:
+            raise GatewayError(
+                "Upstream DNS returned an invalid address.",
+                "dns-address-rejected",
+            ) from error
         if not address.is_global:
-            raise GatewayError("Upstream host resolves to a non-public address.")
+            raise GatewayError("Upstream host resolves to a non-public address.", "dns-address-rejected")
 
 
 async def _validate_destination(url: str) -> str:
@@ -313,14 +323,14 @@ def rewrite_hls_playlist(text: str, base_url: str, referer: str | None = None) -
 
 
 def _token_http_error(error: GatewayError) -> HTTPException:
-    message = str(error)
-    status = 503 if "not configured" in message.lower() else 403
-    if "expired" in message.lower():
+    """Return a safe, machine-readable reason without exposing URLs or tokens."""
+    status = 503 if error.code == "gateway-not-configured" else 403
+    if error.code == "token-expired":
         status = 410
     return HTTPException(
         status_code=status,
-        detail=message,
-        headers={"X-KitaWatch-Playback-Error": "token-validation"},
+        detail=str(error),
+        headers={"X-KitaWatch-Playback-Error": error.code},
     )
 
 
@@ -345,7 +355,15 @@ async def _open_with_validated_redirects(
 ) -> httpx.Response:
     current = url
     for hop in range(MAX_REDIRECTS + 1):
-        current = await _validate_destination(current)
+        try:
+            current = await _validate_destination(current)
+        except GatewayError as error:
+            if hop > 0:
+                raise GatewayError(
+                    "Upstream redirect destination was rejected.",
+                    "redirect-destination-rejected",
+                ) from error
+            raise
         request = client.build_request(method, current, headers=headers)
         response = await client.send(request, stream=True)
         if response.status_code not in {301, 302, 303, 307, 308}:
@@ -353,9 +371,9 @@ async def _open_with_validated_redirects(
         location = response.headers.get("location")
         await response.aclose()
         if not location or hop >= MAX_REDIRECTS:
-            raise GatewayError("Upstream redirect limit exceeded.")
+            raise GatewayError("Upstream redirect limit exceeded.", "redirect-rejected")
         current = urljoin(current, location)
-    raise GatewayError("Upstream redirect limit exceeded.")
+    raise GatewayError("Upstream redirect limit exceeded.", "redirect-rejected")
 
 
 async def _read_limited(response: httpx.Response, limit: int) -> bytes:
