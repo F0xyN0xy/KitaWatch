@@ -1,4 +1,5 @@
 import { useEffect, useState, lazy, Suspense } from 'react';
+import type { ComponentType } from 'react';
 import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { isDesktopApp } from '@/services/platform';
 import Sidebar from '@/components/layout/Sidebar';
@@ -17,17 +18,55 @@ import WhatsNewDialog from '@/components/WhatsNewDialog';
 const APP_VERSION = packageJson.version;
 const WHATS_NEW_EVENT = 'kitawatch:open-whats-new';
 
+// Recover once from stale/missing hashed chunks after a deployment. The reload
+// fetches the latest HTML and asset manifest; the session guard prevents loops.
+const CHUNK_RELOAD_KEY = 'kitawatch:chunk-reload';
+
+function lazyWithChunkRecovery<T extends ComponentType<any>>(
+  importer: () => Promise<{ default: T }>,
+) {
+  return lazy(async () => {
+    try {
+      const module = await importer();
+      try {
+        sessionStorage.removeItem(CHUNK_RELOAD_KEY);
+      } catch {
+        // Storage may be unavailable; loading the page still takes priority.
+      }
+      return module;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const isChunkLoadError =
+        /failed to fetch dynamically imported module|loading chunk|module script|expected a javascript-or-wasm/i.test(
+          message,
+        );
+
+      if (isChunkLoadError) {
+        try {
+          if (sessionStorage.getItem(CHUNK_RELOAD_KEY) !== '1') {
+            sessionStorage.setItem(CHUNK_RELOAD_KEY, '1');
+            window.location.reload();
+          }
+        } catch {
+          // Fall through to the error boundary if storage/reload is unavailable.
+        }
+      }
+
+      throw error;
+    }
+  });
+}
 // Route-level code splitting: each page is its own chunk, loaded on demand.
-const Home = lazy(() => import('@/pages/Home'));
-const Browse = lazy(() => import('@/pages/Browse'));
-const Detail = lazy(() => import('@/pages/Detail'));
-const Watch = lazy(() => import('@/pages/Watch'));
-const MyList = lazy(() => import('@/pages/MyList'));
-const Settings = lazy(() => import('@/pages/Settings'));
-const Leaderboard = lazy(() => import('@/pages/Leaderboard'));
-const TermsPage = lazy(() => import('@/pages/Legal').then((m) => ({ default: m.TermsPage })));
-const PrivacyPage = lazy(() => import('@/pages/Legal').then((m) => ({ default: m.PrivacyPage })));
-const DmcaPage = lazy(() => import('@/pages/Legal').then((m) => ({ default: m.DmcaPage })));
+const Home = lazyWithChunkRecovery(() => import('@/pages/Home'));
+const Browse = lazyWithChunkRecovery(() => import('@/pages/Browse'));
+const Detail = lazyWithChunkRecovery(() => import('@/pages/Detail'));
+const Watch = lazyWithChunkRecovery(() => import('@/pages/Watch'));
+const MyList = lazyWithChunkRecovery(() => import('@/pages/MyList'));
+const Settings = lazyWithChunkRecovery(() => import('@/pages/Settings'));
+const Leaderboard = lazyWithChunkRecovery(() => import('@/pages/Leaderboard'));
+const TermsPage = lazyWithChunkRecovery(() => import('@/pages/Legal').then((m) => ({ default: m.TermsPage })));
+const PrivacyPage = lazyWithChunkRecovery(() => import('@/pages/Legal').then((m) => ({ default: m.PrivacyPage })));
+const DmcaPage = lazyWithChunkRecovery(() => import('@/pages/Legal').then((m) => ({ default: m.DmcaPage })));
 
 /** Prevent the native and plugin listeners from exchanging the same one-time code twice. */
 const processedAuthCodes = new Set<string>();
