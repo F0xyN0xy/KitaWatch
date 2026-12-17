@@ -149,6 +149,10 @@ export default function App() {
   const themeStyle = useSettingsStore((state) => state.themeStyle);
 
   useEffect(() => {
+    document.title = isDesktopApp() ? 'KitaWatch' : 'KitaWatch Web — Beta';
+  }, []);
+
+  useEffect(() => {
     document.documentElement.dataset.themeAccent = themeAccent;
     document.documentElement.dataset.themeStyle = themeStyle;
   }, [themeAccent, themeStyle]);

@@ -15,6 +15,7 @@ import { setFullscreenRemember } from '@/services/windowState';
 import DiscordAccount from '@/components/DiscordAccount';
 import ProviderStatusPanel from '@/components/ProviderStatusPanel';
 import SystemCheckPanel from '@/components/SystemCheckPanel';
+import { isDesktopApp } from '@/services/platform';
 
 const QUALITIES: Quality[] = ['auto', '1080p', '720p', '480p'];
 
@@ -472,6 +473,18 @@ export default function Settings() {
 
       <Section title="About">
         <p className="text-sm text-zinc-400">KitaWatch v4.4.0</p>
+        {!isDesktopApp() && (
+          <div className="rounded-lg border border-amber-400/20 bg-amber-400/5 p-3">
+            <div className="mb-1 flex items-center gap-2">
+              <span className="rounded-md bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold tracking-wider text-amber-300">BETA</span>
+              <p className="text-sm font-medium text-zinc-200">KitaWatch Web is in beta</p>
+            </div>
+            <p className="text-xs leading-relaxed text-zinc-400">
+              The web experience is still being improved. Some features, especially browser playback, may be unreliable.
+              The desktop application remains the recommended experience for now.
+            </p>
+          </div>
+        )}
         <div className="flex flex-wrap gap-2">
           <a
             href="https://github.com/F0xyN0xy/KitaWatch/issues"

@@ -4,6 +4,7 @@ import { Clock, Search, UserRound, X, Bell, Tv, RefreshCw } from 'lucide-react';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useRecentSearches } from '@/hooks/useRecentSearches';
 import { useAuthStore } from '@/stores/authStore';
+import { isDesktopApp } from '@/services/platform';
 import { api } from '@/services/api';
 import { anilist } from '@/services/anilist';
 import { fetchNotifications, type AniNotification } from '@/services/anilistSync';
@@ -134,7 +135,7 @@ export default function Header() {
   };
 
   return (
-    <header className="z-20 flex h-16 shrink-0 items-center gap-4 border-b border-white/5 bg-ink-950/80 px-6 backdrop-blur">
+    <header className="z-20 flex min-h-16 shrink-0 flex-wrap items-center gap-4 border-b border-white/5 bg-ink-950/80 px-6 py-2 backdrop-blur">
       <div ref={wrapRef} className="relative w-full max-w-md">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
         <input
@@ -448,6 +449,28 @@ export default function Header() {
           </Link>
         )}
       </div>
+      {!isDesktopApp() && (
+        <div
+          role="status"
+          className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-amber-400/20 bg-amber-400/5 px-3 py-2 text-xs text-zinc-300"
+        >
+          <span className="rounded-md bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold tracking-wider text-amber-300">
+            BETA
+          </span>
+          <span className="min-w-0 flex-1">
+            The web version is still in beta. Playback may be unreliable while we improve browser support.
+            For the most reliable experience, use the desktop app.
+          </span>
+          <a
+            href="https://github.com/F0xyN0xy/KitaWatch/releases/latest"
+            target="_blank"
+            rel="noreferrer"
+            className="shrink-0 font-medium text-amber-300 underline decoration-amber-300/40 underline-offset-2 hover:text-amber-200"
+          >
+            Desktop downloads
+          </a>
+        </div>
+      )}
     </header>
   );
 }

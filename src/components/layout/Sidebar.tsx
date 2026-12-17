@@ -10,6 +10,7 @@ import {
   Newspaper,
 } from 'lucide-react';
 import Disclaimer from '@/components/ui/Disclaimer';
+import { isDesktopApp } from '@/services/platform';
 
 const navItems = [
   {
@@ -75,6 +76,11 @@ export default function Sidebar() {
         <span className="text-lg font-semibold tracking-tight text-white">
           Kita<span className="text-accent-400">Watch</span>
         </span>
+        {!isDesktopApp() && (
+          <span className="rounded-md border border-amber-400/30 bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-amber-300">
+            BETA
+          </span>
+        )}
       </div>
 
       <nav
