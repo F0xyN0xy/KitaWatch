@@ -3,6 +3,7 @@ import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from analytics import RequestAnalyticsMiddleware
 from gateway import router as playback_router
 
 
@@ -104,5 +105,6 @@ class RedactPlaybackPathMiddleware:
         await self.app(scope, receive, send_with_redacted_path)
 
 
-# Keep this outermost so the ASGI server sees a redacted path in access logs.
-app = RedactPlaybackPathMiddleware(app)
+# The analytics middleware records only a route category, never the raw path.
+# Keep path redaction in place for Uvicorn's own access logs as well.
+app = RequestAnalyticsMiddleware(RedactPlaybackPathMiddleware(app))
