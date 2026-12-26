@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 
-const API_BASE = (process.env.KITAWATCH_API_URL || 'https://api.kitawatch.free.nf').replace(/\/+$/, '');
+const API_BASE = (process.env.KITAWATCH_API_URL || 'https://api.foxynoxy.de/v1').replace(/\/+$/, '');
 const TIMEOUT_MS = 12_000;
 const DATA_PATH = new URL('../data/status.json', import.meta.url);
 
