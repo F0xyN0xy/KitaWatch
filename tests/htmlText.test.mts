@@ -16,3 +16,21 @@ test('removes encoded formatting tags and decodes common entities', () => {
 test('keeps ordinary comparisons as text and removes unsafe markup', () => {
   assert.equal(stripHtmlText('Keep 1 < 3 and remove <script>bad</script>'), 'Keep 1 < 3 and remove bad');
 });
+
+test('removes nested malformed tag sequences without leaving an executable tag', () => {
+  assert.equal(
+    stripHtmlText('<scrip<script>removed</script>t>alert(1)</script>'),
+    't>alert(1)',
+  );
+});
+
+test('handles quoted greater-than signs in tag attributes', () => {
+  assert.equal(
+    stripHtmlText('<span data-value="1 > 0">Visible</span>'),
+    'Visible',
+  );
+});
+
+test('preserves incomplete tag-like text as ordinary text', () => {
+  assert.equal(stripHtmlText('A comparison 1 < 3 and an unfinished <script'), 'A comparison 1 < 3 and an unfinished <script');
+});
