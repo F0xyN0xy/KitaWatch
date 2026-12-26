@@ -24,7 +24,7 @@ const configuredApiBase = (
 )?.trim().replace(/\/+$/, '');
 const API_BASE_URL = import.meta.env.DEV && configuredApiBase
   ? configuredApiBase
-  : 'https://api.kitawatch.free.nf';
+  : 'https://api.foxynoxy.de/v1';
 
 const DEFAULT_TIMEOUT_MS = 12_000;
 // Leave headroom for the central API's bounded 45-second provider aggregation.
@@ -32,7 +32,8 @@ const WATCH_TIMEOUT_MS = 55_000;
 
 /** Resolve API-relative playback gateway paths against the public API origin. */
 export function resolveApiUrl(path: string): string {
-  return new URL(path, API_BASE_URL).toString();
+  if (/^https?:\/\//i.test(path)) return path;
+  return `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
 interface UnifiedWatchResponse {
@@ -204,8 +205,8 @@ async function pagedAnime(
 }
 
 // ── Episodes adapter ─────────────────────────────────────────
-// v3 shape: { providers: { anineko: { episodes: { sub: [...], dub: [...] } }, ... } }
-// Tolerates a flat array from older instances.
+// v1 compact shape: { episodes: [{ number, title, image, hasSub, hasDub }] }.
+// Legacy provider envelopes and flat arrays remain supported during migration.
 
 interface RawEpisode {
   number?: number;
@@ -213,9 +214,13 @@ interface RawEpisode {
   thumbnail?: string | null;
   /** Kuhi v3 provider payloads call episode artwork "image". */
   image?: string | null;
+  hasSub?: boolean;
+  hasDub?: boolean;
 }
 
 interface EpisodesEnvelope {
+  /** Compact v1 response: one minimal record per episode. */
+  episodes?: RawEpisode[];
   /** Unified API and legacy Kuhi responses both expose provider payloads here. */
   providers?: Record<
     string,
@@ -244,6 +249,18 @@ function adaptEpisodes(raw: unknown): EpisodeSummary[] {
   }
 
   const env = raw as EpisodesEnvelope;
+  if (Array.isArray(env?.episodes)) {
+    return env.episodes
+      .filter((episode): episode is RawEpisode & { number: number } =>
+        typeof episode.number === 'number' && Number.isFinite(episode.number) && episode.number > 0)
+      .map((episode) => ({
+        number: episode.number,
+        title: meaningfulEpisodeTitle(episode.title),
+        thumbnail: episode.thumbnail?.trim() || episode.image?.trim() || undefined,
+        hasSub: episode.hasSub === true,
+        hasDub: episode.hasDub === true,
+      }));
+  }
   if (!env?.providers) return [];
 
   const byNumber = new Map<number, EpisodeSummary>();
@@ -341,7 +358,7 @@ const jikanEpisodePageCache = new Map<string, Promise<EpisodeSummary[]>>();
 function providerEpisodesFor(id: number): Promise<EpisodeSummary[]> {
   const cached = providerEpisodeCache.get(id);
   if (cached) return cached;
-  const pending = request<unknown>(`/episodes/unified/${id}`, undefined, 65_000)
+  const pending = request<unknown>(`/episodes/compact/${id}`, undefined, 65_000)
     .then(adaptEpisodes)
     .finally(() => {
       // This map is for in-flight request deduplication, not a permanent cache.

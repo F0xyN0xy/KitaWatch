@@ -52,7 +52,7 @@ pub async fn kitawatch_anime_info(id: u64) -> Result<Value, String> {
         return Err("Invalid AniList ID".to_string());
     }
 
-    let url = format!("https://api.kitawatch.free.nf/anime/info/{id}");
+    let url = format!("https://api.foxynoxy.de/v1/anime/info/{id}");
     let response = reqwest::Client::builder()
         .timeout(Duration::from_secs(12))
         .build()
