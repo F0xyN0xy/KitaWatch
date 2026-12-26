@@ -40,7 +40,7 @@ export function stripHtmlText(input: string): string {
   while (true) {
     const before = normalized;
     normalized = normalized
-      .replace(/<\/?[a-z][a-z\d:-]*(?:\s+[^<>]*)?\s*\/?>/gi, '')
+      .replace(/[<>]/g, '')
       .replace(/\r\n?/g, '\n')
       .replace(/[ \t\f\v]+/g, ' ')
       .replace(/ *\n */g, '\n')
