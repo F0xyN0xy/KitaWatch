@@ -18,10 +18,9 @@ test('keeps ordinary comparisons as text and removes unsafe markup', () => {
 });
 
 test('removes nested malformed tag sequences without leaving an executable tag', () => {
-  assert.equal(
-    stripHtmlText('<scrip<script>removed</script>t>alert(1)</script>'),
-    't>alert(1)',
-  );
+  const result = stripHtmlText('<scrip<script>removed</script>t>alert(1)</script>');
+  assert.equal(result, 'alert(1)');
+  assert.equal(result.includes('<'), false);
 });
 
 test('handles quoted greater-than signs in tag attributes', () => {
