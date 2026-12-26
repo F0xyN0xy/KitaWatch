@@ -21,7 +21,6 @@ export function getRedirectUri(): string {
 
 export class AniListError extends Error {}
 
-
 interface GqlResponse<T> {
   data?: T;
   errors?: { message: string }[];
