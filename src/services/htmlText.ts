@@ -36,11 +36,17 @@ export function stripHtmlText(input: string): string {
     pass += 1;
   } while (text !== before && pass < 32);
 
-  return text
-    .replace(/<\/?[a-z][a-z\d:-]*(?:\s+[^<>]*)?\s*\/?>/gi, '')
-    .replace(/\r\n?/g, '\n')
-    .replace(/[ \t\f\v]+/g, ' ')
-    .replace(/ *\n */g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  let normalized = text;
+  while (true) {
+    const before = normalized;
+    normalized = normalized
+      .replace(/<\/?[a-z][a-z\d:-]*(?:\s+[^<>]*)?\s*\/?>/gi, '')
+      .replace(/\r\n?/g, '\n')
+      .replace(/[ \t\f\v]+/g, ' ')
+      .replace(/ *\n */g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    if (normalized === before) break;
+  }
+  return normalized;
 }
