@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { stripHtmlText } from '../src/services/htmlText.ts';
 
 test('converts HTML line breaks and paragraph endings to readable newlines', () => {
-  assert.equal(stripHtmlText('<p>First<br>Second</p><p>Third</p>'), 'First\\nSecond\\nThird');
+  assert.equal(stripHtmlText('<p>First<br>Second</p><p>Third</p>'), 'First\nSecond\nThird');
 });
 
 test('removes encoded formatting tags and decodes common entities', () => {
