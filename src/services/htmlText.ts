@@ -4,7 +4,7 @@
  * the DOM, so descriptions remain text and cannot execute provider markup.
  */
 function decodeHtmlEntities(value: string): string {
-  return value.replace(/&(#x[\\da-f]+|#\\d+|amp|lt|gt|quot|apos|nbsp);/gi, (entity, token: string) => {
+  return value.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (entity, token: string) => {
     const key = token.toLowerCase();
     if (key === 'amp') return '&';
     if (key === 'lt') return '<';
@@ -50,16 +50,16 @@ function parseTagAt(value: string, start: number): ParsedTag | null {
   const nameStart = cursor;
   if (!/[a-z]/i.test(value[cursor] ?? '')) return null;
   cursor += 1;
-  while (/[a-z\\d:-]/i.test(value[cursor] ?? '')) cursor += 1;
+  while (/[a-z\d:-]/i.test(value[cursor] ?? '')) cursor += 1;
   const name = value.slice(nameStart, cursor).toLowerCase();
 
   if (closing) {
-    while (/\\s/.test(value[cursor] ?? '') && cursor < value.length) cursor += 1;
+    while (/\s/.test(value[cursor] ?? '') && cursor < value.length) cursor += 1;
     return value[cursor] === '>' ? { end: cursor + 1, name, closing } : null;
   }
 
   // An opening tag must have a valid attribute boundary after its name.
-  if (value[cursor] !== '>' && value[cursor] !== '/' && !/\\s/.test(value[cursor] ?? '')) {
+  if (value[cursor] !== '>' && value[cursor] !== '/' && !/\s/.test(value[cursor] ?? '')) {
     return null;
   }
 
@@ -99,7 +99,7 @@ function stripOneMarkupPass(value: string): string {
     }
 
     if (tag.name === 'br' || (tag.closing && BLOCK_END_TAGS.has(tag.name))) {
-      result += '\\n';
+      result += '\n';
     }
     cursor = tag.end;
   }
@@ -120,10 +120,10 @@ export function stripHtmlText(input: string): string {
   while (true) {
     const previous = normalized;
     normalized = normalized
-      .replace(/\\r\\n?/g, '\\n')
-      .replace(/[ \\t\\f\\v]+/g, ' ')
-      .replace(/ *\\n */g, '\\n')
-      .replace(/\\n{3,}/g, '\\n\\n')
+      .replace(/\r\n?/g, '\n')
+      .replace(/[ \t\f\v]+/g, ' ')
+      .replace(/ *\n */g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
       .trim();
     if (normalized === previous) break;
   }
