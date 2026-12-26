@@ -2,6 +2,7 @@ import type { AnimeInfo, AnimeSummary, EpisodeSummary } from '@/types';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { DEFAULT_REDIRECT } from '@/stores/authStore';
 import { isDesktopApp, openExternalUrl } from '@/services/platform';
+import { stripHtmlText } from '@/services/htmlText';
 
 const API_URL = 'https://graphql.anilist.co';
 /** Public OAuth client IDs — each is registered for its own redirect origin. */
@@ -20,12 +21,6 @@ export function getRedirectUri(): string {
 
 export class AniListError extends Error {}
 
-/** Strip the HTML tags AniList puts in descriptions. */
-function stripHtml(html: string): string {
-  const div = document.createElement('div');
-  div.innerHTML = html;
-  return (div.textContent ?? '').replace(/\s+/g, ' ').trim();
-}
 
 interface GqlResponse<T> {
   data?: T;
@@ -288,7 +283,7 @@ export const anilist = {
       ),
       cover: m.coverImage?.large ?? m.coverImage?.medium,
       banner: m.bannerImage ?? undefined,
-      synopsis: m.description ? stripHtml(m.description) : undefined,
+      synopsis: m.description ? stripHtmlText(m.description) : undefined,
       genres: m.genres,
       rating: m.meanScore != null ? m.meanScore / 10 : undefined,
       type: m.format,
