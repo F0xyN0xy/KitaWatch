@@ -36,3 +36,10 @@ test('decodes numeric formatting-tag entities but leaves unrelated entities alon
     '<u>underlined</u> &lt;3',
   );
 });
+
+test('preserves actual and HTML-escaped subtitle line breaks', () => {
+  assert.equal(
+    sanitizeSubtitleMarkup('First<br class="line">Second &lt;br&gt;Third'),
+    'First<br>Second <br>Third',
+  );
+});
