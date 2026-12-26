@@ -24,15 +24,17 @@ function decodeHtmlEntities(value: string): string {
 /** Strip markup while preserving explicit line breaks and paragraph boundaries. */
 export function stripHtmlText(input: string): string {
   let text = input;
-  for (let pass = 0; pass < 4; pass += 1) {
-    const before = text;
+  let before: string;
+  let pass = 0;
+  do {
+    before = text;
     text = text
       .replace(/<br\s*\/?\s*>/gi, '\n')
       .replace(/<\/(?:p|div|li|section|article|h[1-6]|blockquote|pre)\s*>/gi, '\n')
       .replace(/<\/?[a-z][a-z\d:-]*(?:\s+[^<>]*)?\s*\/?>/gi, '');
     text = decodeHtmlEntities(text);
-    if (text === before) break;
-  }
+    pass += 1;
+  } while (text !== before && pass < 32);
 
   return text
     .replace(/<\/?[a-z][a-z\d:-]*(?:\s+[^<>]*)?\s*\/?>/gi, '')
