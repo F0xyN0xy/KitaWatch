@@ -2,6 +2,7 @@ import { useSettingsStore } from '@/stores/settingsStore';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { mapAnime } from '@/services/anivexa';
 import { getActiveProxyBaseUrl } from '@/services/nativePlaybackProxy';
+import { stripHtmlText } from '@/services/htmlText';
 import type {
   AnimeInfo,
   AnimeSummary,
@@ -501,10 +502,13 @@ export const api = {
       console.warn('[kitawatch] spotlight: empty or unexpected shape', raw);
     }
     return (Array.isArray(list) ? list : [])
-      .map((s) => ({
-        ...normalizeAnime(s),
-        description: str((s as Raw).description),
-      }))
+      .map((s) => {
+        const description = str((s as Raw).description);
+        return {
+          ...normalizeAnime(s),
+          description: description ? stripHtmlText(description) : undefined,
+        };
+      })
       .filter((s) => !s.isAdult);
   },
   trending: (page = 1, perPage = 24) =>
@@ -546,9 +550,10 @@ export const api = {
       : await request<Raw>(`/anime/info/${id}`);
     const anime = normalizeAnime(raw);
     if (anime.isAdult) throw new Error('This title is not available in KitaWatch.');
+    const synopsis = str(raw.synopsis) ?? str(raw.description);
     return {
       ...anime,
-      synopsis: str(raw.synopsis) ?? str(raw.description),
+      synopsis: synopsis ? stripHtmlText(synopsis) : undefined,
       releaseDate: str(raw.releaseDate) ?? str(raw.startDate),
       studios: strArray(raw.studios),
     };
